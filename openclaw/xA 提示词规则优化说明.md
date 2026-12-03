@@ -32,7 +32,7 @@ OpenClaw 会话开始时注入上述 workspace 文件；热路径**不** `read` 
 同步到现网：
 
 ```bash
-cp -r "$REPO/workspace-rules/workspace/." ~/xa/workspace/
+cp -r "$REPO/openclaw/workspace/." ~/xa/workspace/
 ```
 
 工作区 Markdown 下一轮对话生效；插件代码或 `systems.json` 改了要重建镜像并 `docker compose up -d`（见部署与运维手册第 5 节）。

@@ -1,6 +1,6 @@
 # openclaw.json 配置参考
 
-逐块解释现网 `workspace-rules/openclaw.json`（部署后为 `~/xa/config/openclaw.json`）里每个字段为什么这样写。整份文件以仓库样例为准，本文不再维护拷贝。完整字段以 `openclaw config schema` 和 [官方 Configuration reference](https://docs.openclaw.ai/gateway/configuration-reference) 为准。
+逐块解释现网 `openclaw/openclaw.json`（部署后为 `~/xa/config/openclaw.json`）里每个字段为什么这样写。整份文件以仓库样例为准，本文不再维护拷贝。完整字段以 `openclaw config schema` 和 [官方 Configuration reference](https://docs.openclaw.ai/gateway/configuration-reference) 为准。
 
 基础：
 

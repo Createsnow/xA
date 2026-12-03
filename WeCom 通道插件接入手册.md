@@ -23,7 +23,7 @@
 
 ## 2. 配置项
 
-现网值见 `workspace-rules/openclaw.json`。
+现网值见 `openclaw/openclaw.json`。
 
 | 字段 | 现网 | 说明 |
 | --- | --- | --- |

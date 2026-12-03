@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { loadSystems } from "../src/config.mjs";
 
-const AGENTS_URL = new URL("../../../workspace-rules/workspace/AGENTS.md", import.meta.url);
+const AGENTS_URL = new URL("../../../openclaw/workspace/AGENTS.md", import.meta.url);
 
 /** 读 AGENTS.md「系统 → 建议责任人」表，按文中规则推出三类工单允许的系统。 */
 function parseAgentSystemLists(markdown) {

@@ -1,6 +1,6 @@
 # DashScope 兼容 Provider 配置手册
 
-阿里云百炼（DashScope）在 OpenClaw 里按 **OpenAI 兼容自定义 Provider** 接入。完整配置以仓库 `workspace-rules/openclaw.json` 的 `models` 段为准；凭据写在 `.env`，见部署与运维手册第 4 节。
+阿里云百炼（DashScope）在 OpenClaw 里按 **OpenAI 兼容自定义 Provider** 接入。完整配置以仓库 `openclaw/openclaw.json` 的 `models` 段为准；凭据写在 `.env`，见部署与运维手册第 4 节。
 
 官方参考：[OpenClaw Custom providers](https://docs.openclaw.ai/gateway/config-tools#custom-providers-and-base-urls)、[OpenClaw Qwen thinking controls](https://docs.openclaw.ai/providers/qwen)、[百炼 OpenAI 兼容接口](https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope)。
 

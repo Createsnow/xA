@@ -9,7 +9,7 @@ xA IT 服务台「小A」的完整工程包：员工在企业微信报修，模�
 | 员工 / 业务 / 全员宣导培训 | `小A使用说明书.docx` / [xA IT服务台使用说明书.html](xA%20IT服务台使用说明书.html)（口径已同步，含「以前怎么报，现在怎么报」与新版入口） |
 | 想了解整体 | [xA 现网加固与演进全景.md](xA%20现网加固与演进全景.md) |
 | 装服务器 / 日常运维 / 排障 | [OpenClaw Gateway 部署与运维手册.md](OpenClaw%20Gateway%20部署与运维手册.md)（第 1～9 节安装，第 10～18 节运维） |
-| 改业务规则 | [workspace-rules/xA 提示词规则优化说明.md](workspace-rules/xA%20提示词规则优化说明.md) |
+| 改业务规则 | [openclaw/xA 提示词规则优化说明.md](openclaw/xA%20提示词规则优化说明.md) |
 
 ## 文档清单
 
@@ -24,14 +24,14 @@ xA IT 服务台「小A」的完整工程包：员工在企业微信报修，模�
 | [OA_tool/OA Workflow Bridge 接入手册.md](OA_tool/OA%20Workflow%20Bridge%20接入手册.md) | 插件代码结构、三张表与状态机、`systems.json`、`oa_workflow` 契约与错误码、预检 / 统计 / 对账脚本 |
 | [OA_tool/企微到OA身份.md](OA_tool/企微到OA身份.md) | 四种身份、加密 userid → 工号 → 人员 id、`oa_identity` 缓存、身份排障 |
 | [OA_tool/Ecology 流程创建 API 说明.md](OA_tool/Ecology%20流程创建%20API%20说明.md) | Ecology 接口、建单字段、两条人事接口 |
-| `workspace-rules/workspace/AGENTS.md` | 运行时唯一规则源：决策树、口令、匹配、系统表、追问短句 |
+| `openclaw/workspace/AGENTS.md` | 运行时唯一规则源：决策树、口令、匹配、系统表、追问短句 |
 
 ## 仓库目录
 
 ```text
 .
 ├── docker/                    Dockerfile（自建镜像 xa-gateway-oa）、compose、.env.example、inbound 清理脚本
-├── workspace-rules/
+├── openclaw/
 │   ├── openclaw.json          现网配置样例（容器路径，凭据全是 ${VAR}）
 │   └── workspace/             注入给 Agent 的规则文件
 └── OA_tool/

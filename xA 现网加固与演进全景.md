@@ -116,7 +116,7 @@ sequenceDiagram
 | `cancel` | 取消待确认单，删附件 | 否 |
 | `withdraw` | 撤回本人已提交到 OA 的单（退回申请人待办，不删除；受 `OA_WITHDRAW_ENABLED` 控制，默认关闭） | 是（开启时） |
 
-业务规则要点（完整见 `workspace-rules/workspace/AGENTS.md` 与 [OA 接入手册](OA_tool/OA%20Workflow%20Bridge%20接入手册.md)）：
+业务规则要点（完整见 `openclaw/workspace/AGENTS.md` 与 [OA 接入手册](OA_tool/OA%20Workflow%20Bridge%20接入手册.md)）：
 
 - 员工可见的成功只有 `SUBMITTED` + 数字 `requestId`。`OA_BRIDGE_INACTIVE` 不是成功。
 - 同一人同时只有一张未结束的单（库层 `active_sender` 唯一约束）。报新问题会作废上一张待确认单。
