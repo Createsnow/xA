@@ -3,7 +3,7 @@ import { captureInbound, takeInboxNotices } from "../inbox.mjs";
 import { collectToolMedia } from "../inbound-media.mjs";
 import { pendingFaultLocation } from "../mapping.mjs";
 import { OAClientError } from "../oa-client.mjs";
-import { cleanupExpired } from "../store.mjs";
+import { cleanupExpired, storeNow } from "../store.mjs";
 
 export function fail(code, message, details = null) {
   throw new OAClientError(message, { code, details });
@@ -91,8 +91,8 @@ const CLEANUP_INTERVAL_MS = 60_000;
 let lastCleanupAt = 0;
 
 /** 工具调用后顺带做一次到期回收，最多每分钟一次。 */
-export async function maybeCleanup(store, stateDir, now = Date.now()) {
-  if (now - lastCleanupAt < CLEANUP_INTERVAL_MS) return;
+export async function maybeCleanup(store, stateDir, now = storeNow(store)) {
+  if (now >= lastCleanupAt && now - lastCleanupAt < CLEANUP_INTERVAL_MS) return;
   lastCleanupAt = now;
   await ignoreErrors(cleanupExpired(store, stateDir, now));
 }

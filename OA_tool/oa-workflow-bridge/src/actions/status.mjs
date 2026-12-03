@@ -1,6 +1,6 @@
 import { hintZhFor, submittedPreview } from "../hints.mjs";
 import { confirmCard, NO_QUERY_BY_NUMBER, NUDGE, otherSessionCard, reconcileCard } from "../reply.mjs";
-import { expireTicket, getActiveTicket, getTicket, isActiveTicket, listRecentTickets, removeStagingDirectory } from "../store.mjs";
+import { expireTicket, getActiveTicket, getTicket, isActiveTicket, listRecentTickets, removeStagingDirectory, storeNow } from "../store.mjs";
 import {
   activeTicketCode,
   belongsTo,
@@ -30,10 +30,11 @@ function activeReply(ticket, trust, context) {
  * context=asked_oa_number：员工报了 OA 单号问进度，先说明不能按单号查。
  */
 async function personStatus({ store, stateDir, config, trust, params }) {
+  const now = storeNow(store);
   let pendingView = null;
   let active = await getActiveTicket(store, trust.identity);
-  if (active && isExpired(active)) {
-    await expireTicket(store, stateDir, active);
+  if (active && isExpired(active, now)) {
+    await expireTicket(store, stateDir, active, now);
     active = null;
   }
   if (active) {
@@ -65,10 +66,11 @@ async function personStatus({ store, stateDir, config, trust, params }) {
 }
 
 async function ticketStatus({ store, stateDir, config, trust }, confirmationId) {
+  const now = storeNow(store);
   const ticket = await getTicket(store, confirmationId);
   if (!belongsTo(ticket, trust)) return { ok: false, code: "NOT_FOUND" };
-  if (isActiveTicket(ticket) && isExpired(ticket)) {
-    await expireTicket(store, stateDir, ticket);
+  if (isActiveTicket(ticket) && isExpired(ticket, now)) {
+    await expireTicket(store, stateDir, ticket, now);
     return { ok: true, code: "CONFIRMATION_EXPIRED", confirmationId, externalTicketId: ticket.externalTicketId || null };
   }
   if (isActiveTicket(ticket)) {

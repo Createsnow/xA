@@ -89,6 +89,23 @@ test("待确认到期：记 expired、清描述，目录照常回收，不受宽
   assert.equal(ticket.draft, null);
 });
 
+test("自定义时钟（store.now / 传入 now）推进后，expireTicket 与 cleanupExpired 一致判过期", async () => {
+  const stateDir = await mkdtemp(path.join(tmpdir(), "oa-gc-clock-"));
+  const base = Date.now();
+  let currentNow = base;
+  const store = createTestStore({ now: () => currentNow });
+  await makeStagingDir(stateDir, "OA-CLOCK-EEEEEEEE");
+  await addTicket(store, "OA-CLOCK-EEEEEEEE", base + 60_000);
+
+  assert.equal(await cleanupExpired(store, stateDir), 0);
+  assert.equal((await getTicket(store, "OA-CLOCK-EEEEEEEE")).status, "awaiting_confirmation");
+
+  currentNow = base + 60_001;
+  assert.equal(await cleanupExpired(store, stateDir), 1);
+  assert.equal((await getTicket(store, "OA-CLOCK-EEEEEEEE")).status, "expired");
+  assert.deepEqual(await listStaging(stateDir), []);
+});
+
 test("提交中或对账中的过期单不回收 staging，也不改状态", async () => {
   const stateDir = await mkdtemp(path.join(tmpdir(), "oa-gc-inflight-"));
   const store = createTestStore();

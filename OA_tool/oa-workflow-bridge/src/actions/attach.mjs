@@ -3,7 +3,7 @@ import { resolveInboxTtlMs } from "../config.mjs";
 import { attachmentReceiptHint, hintZhFor } from "../hints.mjs";
 import { clearInboxItems, moveInboxToTicket } from "../inbox.mjs";
 import { confirmCard, INBOX_EXPIRED } from "../reply.mjs";
-import { expireTicket, getActiveTicket, getTicket, isActiveTicket, updateTicket, withSenderLock, writeInbox } from "../store.mjs";
+import { expireTicket, getActiveTicket, getTicket, isActiveTicket, storeNow, updateTicket, withSenderLock, writeInbox } from "../store.mjs";
 import { captureToolMedia, cardFields, fail, isExpired, isSameSession, maybeCleanup } from "./common.mjs";
 
 function withExpiredNotice(notices, reply) {
@@ -27,9 +27,10 @@ export async function attach(env) {
         fail("SENDER_MISMATCH", "Only the original WeCom sender can add files to this OA request");
       }
     }
+    const now = storeNow(store);
     let active = await getActiveTicket(store, trust.identity);
-    if (active && isExpired(active)) {
-      await expireTicket(store, stateDir, active);
+    if (active && isExpired(active, now)) {
+      await expireTicket(store, stateDir, active, now);
       if (params.confirmationId === active.confirmationId) fail("CONFIRMATION_EXPIRED", "OA confirmation expired");
       active = null;
     }

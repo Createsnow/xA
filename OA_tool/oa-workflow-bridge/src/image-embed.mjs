@@ -1,3 +1,4 @@
+import { Worker } from "node:worker_threads";
 import jpeg from "jpeg-js";
 import pngjs from "pngjs";
 import { detectImageMime, mimeFromFileName } from "./media-kind.mjs";
@@ -6,6 +7,10 @@ const PNG = pngjs.PNG;
 const MAX_EDGE = 1280;
 const JPEG_QUALITIES = [72, 50, 40];
 const MAX_OUTPUT_BYTES = 400 * 1024;
+const MAX_WORKERS = 2;
+const WORKER_IDLE_MS = 5_000;
+const WORKER_TASK_TIMEOUT_MS = 30_000;
+const WORKER_URL = new URL("./image-embed-worker.mjs", import.meta.url);
 
 function decodeImage(bytes, mime) {
   if (mime === "image/png") {
@@ -77,4 +82,141 @@ export function embedImage(fileName, bytes) {
     compressed: compressed.compressed,
     encodedBytes: compressed.bytes.length,
   };
+}
+
+function fallbackEmbed(fileName, original) {
+  const detectedMime = detectImageMime(original) || mimeFromFileName(fileName) || "image/jpeg";
+  return {
+    fileName: String(fileName || "image.jpg"),
+    dataUri: toDataUri(detectedMime, original),
+    compressed: false,
+    encodedBytes: original.length,
+  };
+}
+
+const workerPool = [];
+const taskQueue = [];
+let nextTaskId = 1;
+
+function removeSlot(slot) {
+  if (slot.idleTimer) {
+    clearTimeout(slot.idleTimer);
+    slot.idleTimer = null;
+  }
+  const index = workerPool.indexOf(slot);
+  if (index >= 0) workerPool.splice(index, 1);
+}
+
+function scheduleIdleShutdown(slot) {
+  if (slot.idleTimer) clearTimeout(slot.idleTimer);
+  slot.worker.unref();
+  slot.idleTimer = setTimeout(() => {
+    if (slot.busy) return;
+    removeSlot(slot);
+    void slot.worker.terminate().catch(() => {});
+  }, WORKER_IDLE_MS);
+  slot.idleTimer.unref?.();
+}
+
+function finishTask(slot, result) {
+  const current = slot.current;
+  if (!current) return;
+  slot.current = null;
+  slot.busy = false;
+  clearTimeout(current.timer);
+  current.resolve(result);
+}
+
+function failSlot(slot) {
+  const current = slot.current;
+  removeSlot(slot);
+  if (current) {
+    slot.current = null;
+    slot.busy = false;
+    clearTimeout(current.timer);
+    current.resolve(fallbackEmbed(current.fileName, current.original));
+  }
+  void slot.worker.terminate().catch(() => {});
+  drainQueue();
+}
+
+function spawnWorkerSlot() {
+  const worker = new Worker(WORKER_URL);
+  const slot = { worker, busy: false, idleTimer: null, current: null };
+  worker.on("message", (msg) => {
+    if (!slot.current || msg?.id !== slot.current.id) return;
+    const { fileName, original } = slot.current;
+    const result = msg?.ok && msg.result ? msg.result : fallbackEmbed(fileName, original);
+    finishTask(slot, result);
+    if (taskQueue.length) {
+      drainQueue();
+    } else {
+      scheduleIdleShutdown(slot);
+    }
+  });
+  worker.on("error", () => failSlot(slot));
+  worker.on("exit", () => {
+    if (workerPool.includes(slot) || slot.current) failSlot(slot);
+  });
+  workerPool.push(slot);
+  return slot;
+}
+
+function dispatch(slot, task) {
+  if (slot.idleTimer) {
+    clearTimeout(slot.idleTimer);
+    slot.idleTimer = null;
+  }
+  slot.busy = true;
+  slot.worker.ref();
+  const id = nextTaskId++;
+  const timer = setTimeout(() => failSlot(slot), WORKER_TASK_TIMEOUT_MS);
+  timer.unref?.();
+  slot.current = { id, fileName: task.fileName, original: task.original, resolve: task.resolve, timer };
+  // 拷贝到独立 ArrayBuffer 再转移，避免 detach Node Buffer 共享内存池。
+  const transferable = new Uint8Array(task.original.length);
+  transferable.set(task.original);
+  slot.worker.postMessage({ id, fileName: task.fileName, bytes: transferable }, [transferable.buffer]);
+}
+
+function drainQueue() {
+  while (taskQueue.length) {
+    let slot = workerPool.find((item) => !item.busy);
+    if (!slot && workerPool.length < MAX_WORKERS) {
+      slot = spawnWorkerSlot();
+    }
+    if (!slot) return;
+    dispatch(slot, taskQueue.shift());
+  }
+}
+
+/**
+ * 在 worker_threads 里异步压图，避免大尺寸 PNG/JPEG 纯 JS 编解码阻塞 Gateway 单进程事件循环。
+ * worker 异常或超时时自动回退为原图 data URI，不中断建单。
+ */
+export function embedImageAsync(fileName, bytes) {
+  const original = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes || []);
+  const safeName = String(fileName || "image.jpg");
+  return new Promise((resolve) => {
+    taskQueue.push({ fileName: safeName, original, resolve });
+    drainQueue();
+  });
+}
+
+/** 关闭常驻压图 worker（Gateway 停机或测试清理用）。 */
+export async function closeImageWorkers() {
+  const pending = taskQueue.splice(0, taskQueue.length);
+  for (const task of pending) {
+    task.resolve(fallbackEmbed(task.fileName, task.original));
+  }
+  const slots = workerPool.splice(0, workerPool.length);
+  await Promise.all(slots.map(async (slot) => {
+    if (slot.idleTimer) clearTimeout(slot.idleTimer);
+    if (slot.current) {
+      clearTimeout(slot.current.timer);
+      slot.current.resolve(fallbackEmbed(slot.current.fileName, slot.current.original));
+      slot.current = null;
+    }
+    await slot.worker.terminate().catch(() => {});
+  }));
 }

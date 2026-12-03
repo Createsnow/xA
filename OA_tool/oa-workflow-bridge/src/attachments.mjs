@@ -1,6 +1,6 @@
 import { copyFile, mkdir, readFile, realpath, rename, stat } from "node:fs/promises";
 import path from "node:path";
-import { embedImage } from "./image-embed.mjs";
+import { embedImageAsync } from "./image-embed.mjs";
 import { maskFileName } from "./log-redact.mjs";
 import { isImageAttachment, looksLikeImageName } from "./media-kind.mjs";
 import { OAClientError } from "./oa-client.mjs";
@@ -129,7 +129,7 @@ export async function encodeStagedAttachments({ stateDir, confirmationId, staged
     try {
       const bytes = await readFile(path.join(stageDir, item.storedName));
       if (isImageAttachment(item.fileName, bytes)) {
-        const image = embedImage(item.fileName, bytes);
+        const image = await embedImageAsync(item.fileName, bytes);
         images.push({ fileName: image.fileName, dataUri: image.dataUri });
         logEncode(
           `[oa-workflow-bridge] encode image ${maskFileName(item.fileName)} originalBytes=${bytes.length} encodedBytes=${image.encodedBytes} compressed=${image.compressed} elapsedMs=${Date.now() - itemStarted}`,

@@ -360,3 +360,79 @@ test("撤回：NO_PERMISSION 是明确拒绝，SYSTEM_INNER_ERROR 记结果不�
     console.log = originalLog;
   }
 });
+
+test("OA 返回 401/403、002 或 TOKEN_EXPIRED 时清空 token 缓存，下次调用重新 applytoken", async () => {
+  const { spki } = keys();
+  let tokenCalls = 0;
+  let step = 0;
+  const fetchImpl = async (url) => {
+    if (String(url).endsWith("/applytoken")) {
+      tokenCalls += 1;
+      return new Response(JSON.stringify({ status: true, code: "0", token: `token-${tokenCalls}` }), { status: 200 });
+    }
+    step += 1;
+    if (step === 1) return new Response("unauthorized", { status: 401 });
+    if (step === 2) return new Response(JSON.stringify({ status: false, errorCode: "002", msg: "用户未登录" }), { status: 200 });
+    if (step === 3) return new Response(JSON.stringify({ code: "TOKEN_EXPIRED", errMsg: "expired" }), { status: 200 });
+    return new Response(JSON.stringify({ code: "SUCCESS", data: { requestid: 889900 } }), { status: 200 });
+  };
+  const originalLog = console.log;
+  console.log = () => {};
+  try {
+    const client = new OAClient({ config: config(spki), credentials: resolver, fetchImpl });
+    await assert.rejects(
+      client.createRequest({ workflowId: 602, requestName: "a", mainData: [] }, { requesterUserId: "13437" }),
+      (error) => error.code === "INVALID_RESPONSE" || error.code === "HTTP_401",
+    );
+    assert.equal(tokenCalls, 1);
+
+    await assert.rejects(
+      lookupRequesterProfile({ oaUserId: "13437", client }),
+      (error) => error.code === "OA_PROFILE_LOOKUP_FAILED",
+    );
+    assert.equal(tokenCalls, 2);
+
+    await assert.rejects(
+      client.createRequest({ workflowId: 602, requestName: "b", mainData: [] }, { requesterUserId: "13437" }),
+      (error) => error.code === "TOKEN_EXPIRED",
+    );
+    assert.equal(tokenCalls, 3);
+
+    const created = await client.createRequest({ workflowId: 602, requestName: "c", mainData: [] }, { requesterUserId: "13437" });
+    assert.equal(created.requestId, "889900");
+    assert.equal(tokenCalls, 4);
+  } finally {
+    console.log = originalLog;
+  }
+});
+
+test("普通业务拒绝（如 PARAM_ERROR / NO_PERMISSION）不清空 token 缓存", async () => {
+  const { spki } = keys();
+  let tokenCalls = 0;
+  let step = 0;
+  const fetchImpl = async (url) => {
+    if (String(url).endsWith("/applytoken")) {
+      tokenCalls += 1;
+      return new Response(JSON.stringify({ status: true, code: "0", token: `token-${tokenCalls}` }), { status: 200 });
+    }
+    step += 1;
+    if (step === 1) return new Response(JSON.stringify({ code: "PARAM_ERROR", errMsg: "bad" }), { status: 200 });
+    return new Response(JSON.stringify({ code: "NO_PERMISSION", errMsg: {} }), { status: 200 });
+  };
+  const originalLog = console.log;
+  console.log = () => {};
+  try {
+    const client = new OAClient({ config: config(spki), credentials: resolver, fetchImpl });
+    await assert.rejects(
+      client.createRequest({ workflowId: 602, requestName: "a", mainData: [] }, { requesterUserId: "13437" }),
+      (error) => error.code === "PARAM_ERROR",
+    );
+    await assert.rejects(
+      client.withdrawRequest("778899", { operatorUserId: "13437" }),
+      (error) => error.code === "NO_PERMISSION",
+    );
+    assert.equal(tokenCalls, 1);
+  } finally {
+    console.log = originalLog;
+  }
+});

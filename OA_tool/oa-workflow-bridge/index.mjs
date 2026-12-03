@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { loadBridgeConfig } from "./src/config.mjs";
 import { createMysqlDb, ensureSchema } from "./src/db.mjs";
 import { createIdentityResolver } from "./src/identity/resolve.mjs";
+import { closeImageWorkers } from "./src/image-embed.mjs";
 import { captureInbound } from "./src/inbox.mjs";
 import { extractHookMedia, isSessionResetCommand, mediaSourceFrom, senderIdOf } from "./src/inbound-media.mjs";
 import { maskFileNames } from "./src/log-redact.mjs";
@@ -55,6 +56,7 @@ async function shutdown() {
   activeDb = null;
   storePromise = null;
   identityResolver = null;
+  await closeImageWorkers().catch(() => {});
   if (db) await db.close().catch(() => {});
 }
 

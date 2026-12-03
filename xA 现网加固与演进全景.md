@@ -11,7 +11,7 @@ wecom 通道插件              加密 userid，无姓名 / 工号；附件落�
     ▼
 OpenClaw Gateway（单容器、单进程）
     ├── xA Agent            注入 AGENTS.md；只调 oa_workflow
-    └── OA 桥接插件          5 个 action、附件暂存、身份转换（src/identity/，不是工具）
+    └── OA 桥接插件          6 个 action、附件暂存、身份转换（src/identity/，不是工具）
             ├─► 独立 MySQL   oa_ticket / oa_inbox / oa_identity
             ├─► 本机 staging 图片、文档字节；不进库、不进 prompt
             └─► Ecology 602  员工确认后才 doCreateRequest
@@ -105,7 +105,7 @@ sequenceDiagram
   end
 ```
 
-`oa_workflow` 五个 action：
+`oa_workflow` 六个 action：
 
 | action | 做什么 | 调 OA |
 | --- | --- | --- |
@@ -114,6 +114,7 @@ sequenceDiagram
 | `submit_confirmed` | 原发送人确认后建单 | 是 |
 | `status` | 查此人当前待确认与最近记录 | 否 |
 | `cancel` | 取消待确认单，删附件 | 否 |
+| `withdraw` | 撤回本人已提交到 OA 的单（退回申请人待办，不删除；受 `OA_WITHDRAW_ENABLED` 控制，默认关闭） | 是（开启时） |
 
 业务规则要点（完整见 `workspace-rules/workspace/AGENTS.md` 与 [OA 接入手册](OA_tool/OA%20Workflow%20Bridge%20接入手册.md)）：
 
@@ -122,7 +123,7 @@ sequenceDiagram
 - 「好的」「可以」不算确认。问地点用字母 A–F，数字只留给确认 / 取消。
 - 多条规则命中时不猜；零条命中但确是 IT 的事，插件兜底建单。电脑 / 打印机 / 网络、邮箱、文件管理、MES 的地点必须问清，不默认园区。
 - 待确认 24 小时过期；未进单的附件 30 分钟过期，`/new` 和群聊会话结束立即清。
-- 现网 `OA_ISNEXTFLOW=0`：工单建出来但停在申请人节点，不自动流转。项目正式启用后改 `1`。
+- 现网 `OA_ISNEXTFLOW=0`：工单建出来但停在申请人节点，不自动流转。项目正式启用后改 `1`。`OA_WITHDRAW_ENABLED=false`：暂不开放通过小A撤回已提交工单，开放时改 `true`。
 
 ## 5. 门控
 
@@ -157,8 +158,8 @@ sequenceDiagram
 | 两处 `skills: []` | 去掉约 1 万字符 Skill 目录 |
 | 关闭媒体理解 | 发图少等约 7 秒 |
 | 百炼 `compat.thinkingFormat: qwen` + 超时 20 秒 | 首包到回复从十几秒降到 2～5 秒；封住约 27 秒的空等 |
-| 身份缓存、OA token 缓存约 25 分钟 | 命中时零外部 HTTP；建单通常只换一次 token |
-| 提交时压图与取资料并行 | 缩短建单耗时 |
+| 身份缓存、OA token 缓存约 25 分钟（鉴权失效自动清缓存） | 命中时零外部 HTTP；建单通常只换一次 token；OA 侧提前作废 token 时下次调用立即刷新 |
+| 提交时压图（`worker_threads` 异步）与取资料并行 | 缩短建单耗时，大图编解码不阻塞 Gateway 主事件循环 |
 | 插件按人加锁，MySQL 连接池 10 | 集中报障时，一个人传大附件不再挡住其他人 |
 | 容器日志轮转 20m × 5 | stdout 不再涨盘 |
 

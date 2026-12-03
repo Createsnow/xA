@@ -47,6 +47,7 @@ const HINT_BY_CODE = {
   ATTACHMENT_FIELD_NOT_CONFIGURED: "当前流程未配置文档附件字段，请去掉文档后提交，或联系管理员。",
   SUPPLEMENT_TOO_LONG: "补充说明超过 2000 字，请缩短后再确认提交。",
   WITHDRAWN: "↩️ 这张单已撤回。",
+  OA_WITHDRAW_DISABLED: "ℹ️ 暂不支持通过小A撤回已提交的工单，请直接在 OA 里操作或联系处理人。",
   INVALID_REQUEST_ID: "工单号只能是数字，请核对后再说一次要撤回哪张。",
   MISSING_CONFIRMATION_ID: "缺少确认号。请先 status 查询当前待确认，再确认或取消。",
   NOT_CONFIGURED: PREPARE_FAILED,

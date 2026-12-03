@@ -131,6 +131,8 @@ export const WITHDRAW_NOTHING = "🔍 没有找到可以撤回的已提交工单
 
 export const WITHDRAW_NOT_FOUND = "🔍 没有找到这张工单。\n只能撤回你自己通过我提交的工单，请核对工单号。";
 
+export const WITHDRAW_DISABLED = "ℹ️ 暂不支持通过小A撤回已提交的工单，请直接在 OA 里操作或联系处理人。";
+
 export const WITHDRAW_INACTIVE = "ℹ️ 暂时不能撤回 OA 工单，请联系管理员。";
 
 export const WITHDRAWING = "⏳ 这张单正在撤回，请稍候再查看。";

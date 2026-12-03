@@ -2,7 +2,7 @@ import { encodeStagedAttachments, limitExceeded } from "../attachments.mjs";
 import { clearInboxItems, moveInboxToTicket } from "../inbox.mjs";
 import { buildCreatePayload, pendingFaultLocation, sanitizeSupplement } from "../mapping.mjs";
 import { inactiveCard, reconcileCard, submittedCard } from "../reply.mjs";
-import { expireTicket, getTicket, isActiveTicket, removeStagingDirectory, updateTicket, withSenderLock } from "../store.mjs";
+import { expireTicket, getTicket, isActiveTicket, removeStagingDirectory, storeNow, updateTicket, withSenderLock } from "../store.mjs";
 import { belongsTo, captureToolMedia, fail, handlerNamesOf, ignoreErrors, isExpired, isSameSession, maybeCleanup } from "./common.mjs";
 
 /** 同进程里正在提交的确认单：并发的第二次确认等第一次的结果，不再打 OA。 */
@@ -37,8 +37,9 @@ async function claimForSubmit(env) {
     if (ticket.identity !== trust.identity) {
       fail("SENDER_MISMATCH", "Only the original WeCom sender can confirm this OA request");
     }
-    if (isExpired(ticket)) {
-      await expireTicket(store, stateDir, ticket);
+    const now = storeNow(store);
+    if (isExpired(ticket, now)) {
+      await expireTicket(store, stateDir, ticket, now);
       fail("CONFIRMATION_EXPIRED", "OA confirmation expired");
     }
     if (ticket.status === "submitting") return { waitInflight: true };

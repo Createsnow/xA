@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { compressImage, embedImage } from "../src/image-embed.mjs";
+import { closeImageWorkers, compressImage, embedImage, embedImageAsync } from "../src/image-embed.mjs";
 import { isImageAttachment, looksLikeImageName } from "../src/media-kind.mjs";
 
 const PNG_1X1 = Buffer.from(
@@ -32,4 +32,21 @@ test("无法解码的图片回退为原字节 data URI", () => {
   assert.match(embedded.dataUri, /^data:image\/png;base64,/);
   assert.equal(embedded.compressed, false);
   assert.equal(embedded.dataUri.endsWith(Buffer.from("image-auto").toString("base64")), true);
+});
+
+test("embedImageAsync 在 worker 线程压图且结果与同步一致，支持并发与坏图回退", async (t) => {
+  t.after(() => closeImageWorkers());
+  const expected = embedImage("dot.png", PNG_1X1);
+  const [first, second, broken] = await Promise.all([
+    embedImageAsync("dot.png", PNG_1X1),
+    embedImageAsync("dot2.png", PNG_1X1),
+    embedImageAsync("坏图.png", Buffer.from("image-auto")),
+  ]);
+  assert.deepEqual(first, expected);
+  assert.equal(second.fileName, "dot2.png");
+  assert.equal(second.compressed, true);
+  assert.match(second.dataUri, /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/);
+  assert.equal(broken.compressed, false);
+  assert.match(broken.dataUri, /^data:image\/png;base64,/);
+  assert.equal(broken.dataUri.endsWith(Buffer.from("image-auto").toString("base64")), true);
 });

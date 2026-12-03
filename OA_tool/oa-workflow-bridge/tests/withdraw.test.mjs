@@ -35,7 +35,7 @@ async function seedSubmitted(store, { sender = "wecom-user-1", requestId, oaRequ
   return confirmationId;
 }
 
-async function setup(t, { active = true, withdrawRequest } = {}) {
+async function setup(t, { active = true, withdrawEnabled = true, withdrawRequest } = {}) {
   const stateDir = await mkdtemp(path.join(os.tmpdir(), "xa-oa-withdraw-"));
   t.after(() => rm(stateDir, { recursive: true, force: true }));
   const store = createTestStore();
@@ -44,7 +44,7 @@ async function setup(t, { active = true, withdrawRequest } = {}) {
     stateDir,
     stateStore: store,
     dependencies: {
-      loadConfig: async () => ({ active, pendingTtlHours: 24, identity: { adapter: "on" } }),
+      loadConfig: async () => ({ active, withdrawEnabled, pendingTtlHours: 24, identity: { adapter: "on" } }),
       clientFactory: () => ({
         withdrawRequest: async (requestId, options) => {
           calls.push({ requestId, options });
@@ -120,6 +120,17 @@ test("OA 拒绝撤回：NO_PERMISSION 提示联系处理人，结果不明提示
   const rejected = await run({});
   assert.equal(rejected.code, "WITHDRAW_REJECTED");
   assert.equal((await getTicket(store, id)).status, "submitted");
+});
+
+test("撤回开关关闭（默认）时直接拒绝，不查单也不调 OA", async (t) => {
+  const disabled = await setup(t, { active: true, withdrawEnabled: false });
+  await seedSubmitted(disabled.store, { requestId: "1600004" });
+  const result = await disabled.run({});
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "OA_WITHDRAW_DISABLED");
+  assert.match(result.replyZh, /暂不支持通过小A撤回/);
+  assert.equal(disabled.calls.length, 0);
+  assert.equal((await disabled.run({ requestId: "abc" })).code, "OA_WITHDRAW_DISABLED");
 });
 
 test("桥接未激活时不调 OA", async (t) => {

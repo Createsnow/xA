@@ -9,7 +9,7 @@ OA 桥接插件 `oa-workflow-bridge`（工具 `oa_workflow`）的唯一正文：
 | 身份转换 | 插件内 `src/identity/`，不注册工具 |
 | 锁 | 进程内按人加锁（`withSenderLock`），不同员工互不等待；库层唯一约束兜底「同一人一张待确认」 |
 | 附件 | 本机 staging，字节不进库、不进模型 |
-| 配置 | 全部来自环境变量（`.env`）；建单开关 `OA_ACTIVE`，流转开关 `OA_ISNEXTFLOW`（现网 `0`） |
+| 配置 | 全部来自环境变量（`.env`）；建单开关 `OA_ACTIVE`，流转开关 `OA_ISNEXTFLOW`（现网 `0`），撤回开关 `OA_WITHDRAW_ENABLED`（默认 `false`） |
 | 依赖 | `mysql2`、`jpeg-js`、`pngjs` |
 
 只能单 Gateway：锁是进程内的，附件在本机盘，两个 Gateway 连同一个库会双写 OA。
@@ -44,7 +44,7 @@ OA 桥接插件 `oa-workflow-bridge`（工具 `oa_workflow`）的唯一正文：
 | `src/mapping.mjs` | draft 校验（未命中兜底、问题预览、A–F 地点）、内部幂等号、OA 请求体 |
 | `src/oa-client.mjs` / `src/hrm-profile.mjs` | Ecology token、建单、提交前资料现查 |
 | `src/identity/` | 企微与人事点查、`oa_identity` 缓存 |
-| `src/inbound-media.mjs` / `src/attachments.mjs` / `src/image-embed.mjs` | 找出 inbound 路径、落盘 / 搬运附件、图片压缩 / 文档 base64 |
+| `src/inbound-media.mjs` / `src/attachments.mjs` / `src/image-embed.mjs` / `src/image-embed-worker.mjs` | 找出 inbound 路径、落盘 / 搬运附件、`worker_threads` 异步图片压缩 / 文档 base64 |
 | `src/hints.mjs` | 没有专门卡片时的员工短句（`hintZh`，也作 `replyZh` 兜底） |
 | `systems.json` | 所属系统 → OA 选项 ID、处理人 id、处理人姓名、允许的工单类型（唯一维护处） |
 | `sql/` | `schema.sql` 建表语句独立副本（与 `src/db.mjs` 一致，测试校验） |
@@ -138,7 +138,7 @@ Docker 必须设 `OPENCLAW_STATE_DIR=/home/node/.openclaw`，否则 staging 不�
 
 - 改系统名或处理人：改 `systems.json`，同步 `workspace/AGENTS.md`「系统 → 建议责任人」表；`npm test` 的 `workspace-sync.test.mjs` 会校验两边系统清单一致。
 - 选项 ID、处理人 id 来自 OA 侧，**不要**自行编造。
-- 改完重启 Gateway 不是必须（文件按修改时间重读），但 AGENTS.md 改了要重启并 `/new`。
+- 本地开发时 `systems.json` 按修改时间重读；现网 Docker 镜像将插件与 `systems.json` 打入只读目录 `/opt/xa/oa-workflow-bridge`，修改后须重建镜像并 `docker compose up -d`。改 `AGENTS.md` 同步到宿主机 `~/xa/workspace/` 后发 `/new` 生效。
 
 ### 3.1 未命中兜底
 
@@ -164,6 +164,7 @@ AGENTS.md 规则零条命中、但确实是 IT 方面的事时，模型不传 `t
 | `OA_PUBLIC_KEY` | OA 给的 RSA 公钥，一整行 base64（必填） |
 | `OA_ACTIVE` | 默认 `false`：确认时回 `OA_BRIDGE_INACTIVE`，不调 OA，待确认单不动。`true` 才真正建单 |
 | `OA_ISNEXTFLOW` | 默认 `0`：建单后停在申请人节点；`1` 自动流转。只认 `0` / `1` |
+| `OA_WITHDRAW_ENABLED` | 默认 `false`：撤回时直接回 `OA_WITHDRAW_DISABLED`，不查单不调 OA；确认撤回权限与口径后改 `true` |
 | `OA_MYSQL_HOST` / `OA_MYSQL_PORT` / `OA_MYSQL_USER` / `OA_MYSQL_DATABASE` / `OA_MYSQL_PASSWORD` | 独立 MySQL（端口默认 3306） |
 | `OA_APP_SECRET` / `OA_API_USER_ID` | OA AppSecret；接口账号人员 id（只用于换 token 与只读预检） |
 | `WECOM_IDENTITY_CORPID` / `WECOM_IDENTITY_SECRET` | 企微自建应用，身份转换用 |
@@ -265,6 +266,7 @@ Schema `additionalProperties: false`。可信上下文必须是：`messageChanne
 
 | 情况 | 回执 | 写库 / 调 OA |
 | --- | --- | --- |
+| `OA_WITHDRAW_ENABLED=false`（默认） | `OA_WITHDRAW_DISABLED`（「暂不支持通过小A撤回」） | 否 |
 | 带 `requestId`（只认 1–18 位数字，空白会去掉）且是本人已提交的单 | 走 OA | |
 | 不带 `requestId`，本人只有一张已提交的单 | 走 OA，撤那张 | |
 | 不带 `requestId`，有多张 | `WITHDRAW_CHOOSE`，列最近 5 张单号请员工回 | 否 |
@@ -297,7 +299,7 @@ Schema `additionalProperties: false`。可信上下文必须是：`messageChanne
 | 这张单已经提交过（带工单号） | `ALREADY_SUBMITTED` |
 | 底稿问题，让模型改了再试 | `DRAFT_INVALID` / `INVALID_TICKET_TYPE` / `SYSTEM_NOT_ALLOWED` / `SYSTEM_UNMAPPED` / `INVALID_LOCATION` / `LOCATION_MISMATCH` / `INVALID_DEMAND_TYPE` / `INVALID_MONTHLY_HOURS` / `SUPPLEMENT_TOO_LONG` |
 | 配置缺失，联系管理员 | `HANDLER_NOT_CONFIGURED` / `ATTACHMENT_FIELD_NOT_CONFIGURED` |
-| 撤回（`withdraw` 自带卡片） | `WITHDRAWN` / `ALREADY_WITHDRAWN` / `WITHDRAW_CHOOSE` / `NOTHING_TO_WITHDRAW` / `WITHDRAW_NOT_FOUND` / `WITHDRAW_DENIED` / `WITHDRAW_REJECTED` / `WITHDRAW_OUTCOME_UNKNOWN` / `WITHDRAWING` / `INVALID_REQUEST_ID` |
+| 撤回（`withdraw` 自带卡片） | `OA_WITHDRAW_DISABLED` / `WITHDRAWN` / `ALREADY_WITHDRAWN` / `WITHDRAW_CHOOSE` / `NOTHING_TO_WITHDRAW` / `WITHDRAW_NOT_FOUND` / `WITHDRAW_DENIED` / `WITHDRAW_REJECTED` / `WITHDRAW_OUTCOME_UNKNOWN` / `WITHDRAWING` / `INVALID_REQUEST_ID` |
 | 其它 | `MISSING_CONFIRMATION_ID`、`STAGING_MISSING`、`SENDER_MISMATCH`、`NOT_FOUND`、`NO_NEW_ATTACHMENT`、`ATTACHMENT_LIMIT_EXCEEDED` |
 
 `DB_UNAVAILABLE`：运行时连不上库或库报错；`DB_SCHEMA_MISSING`：预检发现表不在。

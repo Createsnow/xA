@@ -76,7 +76,23 @@ async function readJsonResponse(response, ambiguousOnServerError = false) {
 }
 
 const TOKEN_TTL_MS = 25 * 60 * 1000;
+const AUTH_HTTP_STATUSES = new Set([401, 403]);
+const AUTH_BODY_CODES = new Set([
+  "002", "401", "403", "INVALID_TOKEN", "TOKEN_INVALID", "TOKEN_EXPIRED", "TOKEN_ERROR",
+  "NO_LOGIN", "NOT_LOGIN", "UNAUTHORIZED",
+]);
 const sharedClients = new Map();
+
+function isTokenErrorBody(body) {
+  if (!body || typeof body !== "object") return false;
+  const code = String(body.code ?? "").trim().toUpperCase();
+  if (code && AUTH_BODY_CODES.has(code)) return true;
+  if (body.status === false) {
+    const errorCode = String(body.errorCode ?? body.errcode ?? body.code ?? "").trim().toUpperCase();
+    if (errorCode && AUTH_BODY_CODES.has(errorCode)) return true;
+  }
+  return false;
+}
 
 function sharedClientKey(config) {
   return `${config?.baseUrl || ""}|${config?.appId || ""}|${config?.publicKeySpkiBase64 || ""}`;
@@ -167,6 +183,12 @@ export class OAClient {
     return token;
   }
 
+  invalidateToken(token) {
+    if (this.tokenCache && (!token || this.tokenCache.token === token)) {
+      this.tokenCache = null;
+    }
+  }
+
   async authenticatedRequest(pathname, { method = "POST", body, ambiguousOnServerError = false, headerUserId } = {}) {
     const token = await this.getToken();
     const { apiUserId } = await this.getCoreCredentials();
@@ -199,7 +221,14 @@ export class OAClient {
         ambiguous: ambiguousOnServerError,
       });
     }
-    return readJsonResponse(response, ambiguousOnServerError);
+    if (AUTH_HTTP_STATUSES.has(response.status)) {
+      this.invalidateToken(token);
+    }
+    const parsed = await readJsonResponse(response, ambiguousOnServerError);
+    if (isTokenErrorBody(parsed)) {
+      this.invalidateToken(token);
+    }
+    return parsed;
   }
 
   async getCreateWorkflowList() {

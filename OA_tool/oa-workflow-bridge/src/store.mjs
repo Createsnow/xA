@@ -7,10 +7,14 @@ import { identityCode } from "./trust.mjs";
 
 /**
  * 工单状态、建单前 inbox、身份缓存都在 MySQL；图片 / 文档字节在本机 staging，不进库。
- * store 形如 `{ db, now }`：db 见 db.mjs，now 只用于 inbox / 身份缓存的到期判断（测试可替换）。
+ * store 形如 `{ db, now }`：db 见 db.mjs，now 用于工单 / inbox / 身份缓存的时间戳与到期判断（测试可替换）。
  */
 export function createStore(db, { now = () => Date.now() } = {}) {
   return { db, now };
+}
+
+export function storeNow(store) {
+  return typeof store?.now === "function" ? store.now() : Date.now();
 }
 
 export { ACTIVE_TICKET_STATUSES };
@@ -133,7 +137,7 @@ export async function listWithdrawableTickets(store, identity) {
 }
 
 export async function insertTicket(store, ticket) {
-  const now = Date.now();
+  const now = storeNow(store);
   await store.db.run(
     `INSERT INTO oa_ticket (confirmation_id, external_ticket_id, sender_code, session_code, status, active_sender,
       oa_requester_id, ticket_type, system_name, location, draft_json, staged_json, expires_at, created_at, updated_at)
@@ -162,7 +166,7 @@ export async function insertTicket(store, ticket) {
  * `expectStatus` 给了就只在当前状态匹配时才改，返回是否改到。
  */
 export async function updateTicket(store, confirmationId, { status, staged, requestId, errorCode, expectStatus } = {}) {
-  const now = Date.now();
+  const now = storeNow(store);
   const sets = ["updated_at = ?"];
   const params = [now];
   if (status) {
@@ -336,10 +340,10 @@ export async function removeStagingDirectory(stateDir, confirmationId) {
 // ---------- 到期回收 ----------
 
 /** 待确认窗口到期：工单记 expired（清描述 / 附件清单），删该会话 inbox 与本单 staging。 */
-export async function expireTicket(store, stateDir, ticket) {
+export async function expireTicket(store, stateDir, ticket, now = storeNow(store)) {
   const expired = await withSenderLock(ticket.identity, async () => {
     const current = await getTicket(store, ticket.confirmationId);
-    if (!isActiveTicket(current) || current.expiresAt > Date.now()) return false;
+    if (!isActiveTicket(current) || current.expiresAt > now) return false;
     await updateTicket(store, current.confirmationId, { status: "expired" });
     await deleteSessionInbox(store, stateDir, current.identity, current.session);
     return true;
@@ -352,15 +356,16 @@ export async function expireTicket(store, stateDir, ticket) {
  * 定时与工具调用后顺带执行：到期待确认单记 expired、删过期 inbox / 身份缓存、回收孤儿 staging 目录。
  * 提交中 / 待对账的单不在这里过期，留给人工对账。
  */
-export async function cleanupExpired(store, stateDir, now = Date.now()) {
+export async function cleanupExpired(store, stateDir, now = storeNow(store)) {
   const overdue = await store.db.query(
     "SELECT * FROM oa_ticket WHERE status = 'awaiting_confirmation' AND expires_at <= ?",
     [now],
   );
-  for (const row of overdue) await expireTicket(store, stateDir, rowToTicket(row));
+  for (const row of overdue) await expireTicket(store, stateDir, rowToTicket(row), now);
   // 过期的 inbox 先留着：员工下一次找机器人时要提示「刚才的图片已过期」（由 inbox.mjs 处理并删除）。
   // 一天都没人再来的才在这里直接删；拿到这个人的锁后再确认一次，免得删掉刚续上的 inbox。
-  const staleBefore = store.now() - INBOX_STALE_MS;
+  const clockNow = storeNow(store);
+  const staleBefore = clockNow - INBOX_STALE_MS;
   const stale = await store.db.query("SELECT sender_code FROM oa_inbox WHERE expires_at <= ?", [staleBefore]);
   for (const row of stale) {
     await withSenderLock(row.sender_code, async () => {
@@ -371,7 +376,7 @@ export async function cleanupExpired(store, stateDir, now = Date.now()) {
       if (still.length) await deleteInbox(store, stateDir, row.sender_code);
     });
   }
-  await store.db.run("DELETE FROM oa_identity WHERE expires_at <= ?", [store.now()]);
+  await store.db.run("DELETE FROM oa_identity WHERE expires_at <= ?", [clockNow]);
   return overdue.length + await cleanupStagingDirs(store, stateDir, now);
 }
 

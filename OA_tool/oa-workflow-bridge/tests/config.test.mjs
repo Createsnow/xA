@@ -16,9 +16,10 @@ const MYSQL_ENV = { OA_MYSQL_HOST: "10.0.0.5", OA_MYSQL_USER: "xa_oa", OA_MYSQL_
 const PUBLIC_KEY = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA" + "A".repeat(300) + "IDAQAB";
 const BASE_ENV = { ...MYSQL_ENV, OA_APP_ID: "2026-09-01-test", OA_PUBLIC_KEY: PUBLIC_KEY };
 
-test("只填必需的环境变量时，其余用默认值：不建单、不自动流转、流程 602", async () => {
+test("只填必需的环境变量时，其余用默认值：不建单、不自动流转、关闭撤回、流程 602", async () => {
   const config = await loadBridgeConfig({ env: BASE_ENV });
   assert.equal(config.active, false);
+  assert.equal(config.withdrawEnabled, false);
   assert.equal(config.isnextflow, "0");
   assert.equal(config.baseUrl, "https://adtekoa.com");
   assert.equal(config.workflowId, 602);
@@ -31,11 +32,12 @@ test("只填必需的环境变量时，其余用默认值：不建单、不自�
   assert.deepEqual(config.mysql, { host: "10.0.0.5", port: 3306, user: "xa_oa", database: "xa_oa" });
 });
 
-test("环境变量可以打开建单、自动流转，也能覆盖固定项", async () => {
+test("环境变量可以打开建单、自动流转、撤回，也能覆盖固定项", async () => {
   const config = await loadBridgeConfig({
-    env: { ...BASE_ENV, OA_ACTIVE: "true", OA_ISNEXTFLOW: "1", OA_INBOX_TTL_MINUTES: "45", OA_IDENTITY_ADAPTER: "OFF" },
+    env: { ...BASE_ENV, OA_ACTIVE: "true", OA_WITHDRAW_ENABLED: "true", OA_ISNEXTFLOW: "1", OA_INBOX_TTL_MINUTES: "45", OA_IDENTITY_ADAPTER: "OFF" },
   });
   assert.equal(config.active, true);
+  assert.equal(config.withdrawEnabled, true);
   assert.equal(config.isnextflow, "1");
   assert.equal(config.inboxTtlMinutes, 45);
   assert.equal(config.identity.adapter, "off");
@@ -45,6 +47,7 @@ test("必填项缺失或取值非法时拒绝加载", async () => {
   await assert.rejects(loadBridgeConfig({ env: { ...BASE_ENV, OA_APP_ID: "" } }), /OA_APP_ID is missing/);
   await assert.rejects(loadBridgeConfig({ env: { ...BASE_ENV, OA_PUBLIC_KEY: "" } }), /OA_PUBLIC_KEY is missing/);
   await assert.rejects(loadBridgeConfig({ env: { ...BASE_ENV, OA_ACTIVE: "maybe" } }), /OA_ACTIVE must be true or false/);
+  await assert.rejects(loadBridgeConfig({ env: { ...BASE_ENV, OA_WITHDRAW_ENABLED: "maybe" } }), /OA_WITHDRAW_ENABLED must be true or false/);
   await assert.rejects(loadBridgeConfig({ env: { ...BASE_ENV, OA_ISNEXTFLOW: "2" } }), /isnextflow must be "0" or "1"/);
   await assert.rejects(loadBridgeConfig({ env: { ...BASE_ENV, OA_BASE_URL: "https://evil.example" } }), /adtekoa\.com/);
   await assert.rejects(loadBridgeConfig({ env: { ...BASE_ENV, OA_IDENTITY_ADAPTER: "auto" } }), /OA_IDENTITY_ADAPTER/);

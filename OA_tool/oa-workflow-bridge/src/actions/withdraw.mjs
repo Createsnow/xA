@@ -1,6 +1,7 @@
 import { OAClientError } from "../oa-client.mjs";
 import {
   alreadyWithdrawnCard,
+  WITHDRAW_DISABLED,
   WITHDRAW_INACTIVE,
   WITHDRAW_NOT_FOUND,
   WITHDRAW_NOTHING,
@@ -82,6 +83,9 @@ function failurePayload(error, requestId) {
  * 撤回失败不改本地状态（仍是 submitted），员工可以再试；只有 OA 回 SUCCESS 才记 withdrawn。
  */
 export async function withdraw({ store, stateDir, config, trust, params, logger, deps }) {
+  if (!config.withdrawEnabled) {
+    return { ok: false, code: "OA_WITHDRAW_DISABLED", replyZh: WITHDRAW_DISABLED };
+  }
   const requestedId = normalizeRequestId(params.requestId);
   const picked = await withSenderLock(trust.identity, () => pickTicket(store, trust.identity, requestedId));
   if (picked.reply) return picked.reply;

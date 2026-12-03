@@ -38,6 +38,7 @@ test("无模板失败码给出可原样发给员工的 hintZh", () => {
   assert.match(hintZhFor({ code: "MISSING_CONFIRMATION_ID" }), /确认号/);
   assert.match(hintZhFor({ code: "ALREADY_SUBMITTED", requestId: "1504371" }), /1504371/);
   assert.match(hintZhFor({ code: "ALREADY_SUBMITTED" }), /已经提交过/);
+  assert.match(hintZhFor({ code: "OA_WITHDRAW_DISABLED" }), /暂不支持通过小A撤回/);
 });
 
 test("withHintZh 不覆盖已有 hintZh，也不给未知 code 硬塞空字段", () => {

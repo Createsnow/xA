@@ -12,6 +12,7 @@ import {
   getLatestTicketByExternalId,
   insertTicket,
   removeStagingDirectory,
+  storeNow,
   updateTicket,
   withSenderLock,
 } from "../store.mjs";
@@ -68,7 +69,7 @@ async function resolveOaRequesterId({ store, config, ctx, deps }) {
  */
 export async function prepare(env) {
   const { store, stateDir, config, ctx, trust, params, logger, deps } = env;
-  const now = Date.now();
+  const now = storeNow(store);
   const draft = normalizeDraft({
     ...(params.draft || {}),
     externalTicketId: allocateExternalTicketId(ctx, now),
@@ -76,7 +77,7 @@ export async function prepare(env) {
   await assertExternalIdReusable(store, draft.externalTicketId);
   // 先拦对账中的单再查身份：被拦下的员工不必打企微 / 人事接口。
   const blocking = await getActiveTicket(store, trust.identity);
-  if (blocking && !isExpired(blocking) && blocking.status !== "awaiting_confirmation") return reconcilePayload(blocking);
+  if (blocking && !isExpired(blocking, now) && blocking.status !== "awaiting_confirmation") return reconcilePayload(blocking);
 
   const oaRequesterId = await resolveOaRequesterId({ store, config, ctx, deps });
   if (!oaRequesterId) {
@@ -100,8 +101,8 @@ export async function prepare(env) {
       if (notices.rejected) throw limitExceeded();
 
       let previous = await getActiveTicket(store, trust.identity);
-      if (previous && isExpired(previous)) {
-        await expireTicket(store, stateDir, previous);
+      if (previous && isExpired(previous, now)) {
+        await expireTicket(store, stateDir, previous, now);
         previous = null;
       }
       if (previous && previous.status !== "awaiting_confirmation") {
