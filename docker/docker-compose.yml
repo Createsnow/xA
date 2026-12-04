@@ -3,6 +3,9 @@ services:
     # 自建镜像：官方 OpenClaw 2026.9.2 + OA 桥接插件与依赖，构建见 docker/Dockerfile
     image: xa-gateway-oa:2026.9.2
     container_name: xa-gateway
+    # MySQL 装在宿主机本机时，容器用 host.docker.internal 连宿主机（.env 里 OA_MYSQL_HOST=host.docker.internal）
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     # 以宿主机当前用户身份运行，~/xa 下的文件不用 chown。XA_UID / XA_GID 写在 .env（id -u / id -g）
     user: "${XA_UID:-1000}:${XA_GID:-1000}"
     restart: unless-stopped
