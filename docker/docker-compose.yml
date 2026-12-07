@@ -38,7 +38,7 @@ services:
       OA_PUBLIC_KEY: ${OA_PUBLIC_KEY:?.env 缺 OA_PUBLIC_KEY}
       OA_ACTIVE: ${OA_ACTIVE:-false}
       OA_ISNEXTFLOW: ${OA_ISNEXTFLOW:-0}
-      OA_WITHDRAW_ENABLED: ${OA_WITHDRAW_ENABLED:-false}
+      OA_WITHDRAW_ENABLED: ${OA_WITHDRAW_ENABLED:-true}
       OA_IDENTITY_ADAPTER: ${OA_IDENTITY_ADAPTER:-on}
       # 下面这些全公司固定，留空用插件默认值（https://adtekoa.com、602、scfj、24 小时、30 分钟、10MB、25MB）
       OA_BASE_URL: ${OA_BASE_URL:-}

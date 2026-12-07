@@ -114,7 +114,7 @@ sequenceDiagram
 | `submit_confirmed` | 原发送人确认后建单 | 是 |
 | `status` | 查此人当前待确认与最近记录 | 否 |
 | `cancel` | 取消待确认单，删附件 | 否 |
-| `withdraw` | 撤回本人已提交到 OA 的单（退回申请人待办，不删除；受 `OA_WITHDRAW_ENABLED` 控制，默认关闭） | 是（开启时） |
+| `withdraw` | 撤回本人已提交到 OA 的单（退回申请人待办，不删除；受 `OA_WITHDRAW_ENABLED` 控制，默认开启） | 是（开启时） |
 
 业务规则要点（完整见 `openclaw/workspace/AGENTS.md` 与 [OA 接入手册](OA_tool/OA%20Workflow%20Bridge%20接入手册.md)）：
 
@@ -123,7 +123,7 @@ sequenceDiagram
 - 「好的」「可以」不算确认。问地点用字母 A–F，数字只留给确认 / 取消。
 - 多条规则命中时不猜；零条命中但确是 IT 的事，插件兜底建单。电脑 / 打印机 / 网络、邮箱、文件管理、MES 的地点必须问清，不默认园区。
 - 待确认 24 小时过期；未进单的附件 30 分钟过期，`/new` 和群聊会话结束立即清。
-- 现网 `OA_ISNEXTFLOW=0`：工单建出来但停在申请人节点，不自动流转。项目正式启用后改 `1`。`OA_WITHDRAW_ENABLED=false`：暂不开放通过小A撤回已提交工单，开放时改 `true`。
+- 现网 `OA_ISNEXTFLOW=0`：工单建出来但停在申请人节点，不自动流转。项目正式启用后改 `1`。`OA_WITHDRAW_ENABLED=true`：默认开放通过小A撤回已提交工单，如需关闭改 `false`。
 
 ## 5. 门控
 

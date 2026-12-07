@@ -9,7 +9,7 @@ OA 桥接插件 `oa-workflow-bridge`（工具 `oa_workflow`）的唯一正文：
 | 身份转换 | 插件内 `src/identity/`，不注册工具 |
 | 锁 | 进程内按人加锁（`withSenderLock`），不同员工互不等待；库层唯一约束兜底「同一人一张待确认」 |
 | 附件 | 本机 staging，字节不进库、不进模型 |
-| 配置 | 全部来自环境变量（`.env`）；建单开关 `OA_ACTIVE`，流转开关 `OA_ISNEXTFLOW`（现网 `0`），撤回开关 `OA_WITHDRAW_ENABLED`（默认 `false`） |
+| 配置 | 全部来自环境变量（`.env`）；建单开关 `OA_ACTIVE`，流转开关 `OA_ISNEXTFLOW`（现网 `0`），撤回开关 `OA_WITHDRAW_ENABLED`（默认 `true`） |
 | 依赖 | `mysql2`、`jpeg-js`、`pngjs` |
 
 只能单 Gateway：锁是进程内的，附件在本机盘，两个 Gateway 连同一个库会双写 OA。
@@ -164,7 +164,7 @@ AGENTS.md 规则零条命中、但确实是 IT 方面的事时，模型不传 `t
 | `OA_PUBLIC_KEY` | OA 给的 RSA 公钥，一整行 base64（必填） |
 | `OA_ACTIVE` | 默认 `false`：确认时回 `OA_BRIDGE_INACTIVE`，不调 OA，待确认单不动。`true` 才真正建单 |
 | `OA_ISNEXTFLOW` | 默认 `0`：建单后停在申请人节点；`1` 自动流转。只认 `0` / `1` |
-| `OA_WITHDRAW_ENABLED` | 默认 `false`：撤回时直接回 `OA_WITHDRAW_DISABLED`，不查单不调 OA；确认撤回权限与口径后改 `true` |
+| `OA_WITHDRAW_ENABLED` | 默认 `true`：开放撤回；设为 `false` 时撤回直接回 `OA_WITHDRAW_DISABLED`，不查单不调 OA |
 | `OA_MYSQL_HOST` / `OA_MYSQL_PORT` / `OA_MYSQL_USER` / `OA_MYSQL_DATABASE` / `OA_MYSQL_PASSWORD` | 独立 MySQL（端口默认 3306） |
 | `OA_APP_SECRET` / `OA_API_USER_ID` | OA AppSecret；接口账号人员 id（只用于换 token 与只读预检） |
 | `WECOM_IDENTITY_CORPID` / `WECOM_IDENTITY_SECRET` | 企微自建应用，身份转换用 |
@@ -266,7 +266,7 @@ Schema `additionalProperties: false`。可信上下文必须是：`messageChanne
 
 | 情况 | 回执 | 写库 / 调 OA |
 | --- | --- | --- |
-| `OA_WITHDRAW_ENABLED=false`（默认） | `OA_WITHDRAW_DISABLED`（「暂不支持通过小A撤回」） | 否 |
+| `OA_WITHDRAW_ENABLED=false`（关闭开关） | `OA_WITHDRAW_DISABLED`（「暂不支持通过小A撤回」） | 否 |
 | 带 `requestId`（只认 1–18 位数字，空白会去掉）且是本人已提交的单 | 走 OA | |
 | 不带 `requestId`，本人只有一张已提交的单 | 走 OA，撤那张 | |
 | 不带 `requestId`，有多张 | `WITHDRAW_CHOOSE`，列最近 5 张单号请员工回 | 否 |

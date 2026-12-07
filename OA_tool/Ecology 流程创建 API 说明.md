@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | `POST /api/ec/dev/auth/applytoken` | 换 token | `appid` + RSA(secret) |
 | `POST /api/workflow/paService/doCreateRequest` | 建单 | token + `appid` + RSA(**申请人**人员 id) |
+| `POST /api/workflow/paService/withdrawRequest` | 流程撤回（退回申请人待办） | token + `appid` + RSA(**申请人**人员 id) |
 | `POST /api/workflow/paService/getCreateWorkflowList` | 只读预检：602 是否可建 | token + `appid` + RSA(接口账号人员 id) |
 | `GET /api/hrm/simpleinfo/getHrmSimpleInfo?userid=` | 提交前取部门 / 岗位 / 地点 | 同建单 |
 | `POST /api/hrm/resful/getHrmUserInfoWithPage` | 按工号查人员 id（身份转换） | 现网只带 `Content-Type`，需 IP 白名单 |

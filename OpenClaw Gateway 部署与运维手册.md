@@ -236,7 +236,7 @@ services:
 | `OA_APP_SECRET` / `OA_API_USER_ID` | OA AppSecret；接口账号人员 id（纯数字，只用于只读预检，不是申请人） |
 | `OA_ACTIVE` | 初装保持 `false`：员工能走完确认，但不会真的往 OA 建单。联调完改 `true` |
 | `OA_ISNEXTFLOW` | `0` 建单后停在申请人节点（现网生产测试），`1` 自动流转到处理人 |
-| `OA_WITHDRAW_ENABLED` | 默认 `false`：暂不开放通过小A撤回已提交工单；确认 OA 撤回权限与员工口径后改 `true` |
+| `OA_WITHDRAW_ENABLED` | 默认 `true`：开放通过小A撤回已提交工单；需要关闭时改 `false` |
 | `WECOM_IDENTITY_CORPID` / `WECOM_IDENTITY_SECRET` | 企微**自建应用**凭据（身份转换用，不是机器人 BotSecret） |
 
 - 值里有 `$`、`#`、空格、引号时，用单引号括起来：`OA_MYSQL_PASSWORD='p@ss$word#1'`。
@@ -629,7 +629,7 @@ crontab -l && systemctl is-active cron
 2. 测试机器人私聊「你是谁」：1～2 秒出「思考中」，几秒内回固定自我介绍。
 3. 报一个问题，出确认卡；回 `2` 取消。
 4. 发图：日志无 `apply_media_understanding`，回复不描述图片内容。
-5. 要真正建单时把 `.env` 的 `OA_ACTIVE` 改成 `true`（需要自动流转再改 `OA_ISNEXTFLOW=1`；需要开放撤回再改 `OA_WITHDRAW_ENABLED=true`），执行 `cd ~/xa && docker compose up -d`（不要用 `restart`），确认后拿到数字 `requestId`。
+5. 要真正建单时把 `.env` 的 `OA_ACTIVE` 改成 `true`（需要自动流转再改 `OA_ISNEXTFLOW=1`；撤回默认已开放，如需关闭改 `OA_WITHDRAW_ENABLED=false`），执行 `cd ~/xa && docker compose up -d`（不要用 `restart`），确认后拿到数字 `requestId`。
 6. 做一次第 12 节备份。
 
 ---

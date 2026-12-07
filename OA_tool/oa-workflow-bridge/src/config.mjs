@@ -86,7 +86,7 @@ export function loadMysqlConfig(env = process.env) {
 
 /**
  * 插件配置，全部来自环境变量（部署时写在 .env）：
- * - 每套环境都要填：OA_APP_ID、OA_PUBLIC_KEY；按需改：OA_ACTIVE（默认 false）、OA_ISNEXTFLOW（默认 "0"）、OA_WITHDRAW_ENABLED（默认 false）
+ * - 每套环境都要填：OA_APP_ID、OA_PUBLIC_KEY；按需改：OA_ACTIVE（默认 false）、OA_ISNEXTFLOW（默认 "0"）、OA_WITHDRAW_ENABLED（默认 true）
  * - 全公司固定、一般不改：OA_BASE_URL、OA_WORKFLOW_ID、OA_ATTACHMENT_FIELD、OA_PENDING_TTL_HOURS、
  *   OA_INBOX_TTL_MINUTES、OA_MAX_ATTACHMENT_BYTES、OA_MAX_TOTAL_ATTACHMENT_BYTES、OA_IDENTITY_ADAPTER
  */
@@ -96,7 +96,7 @@ export async function loadBridgeConfig({ env = process.env } = {}) {
   if (adapter !== "on" && adapter !== "off") throw new Error("OA_IDENTITY_ADAPTER must be on or off");
   const config = {
     active: parseBoolean(get("OA_ACTIVE", false), "OA_ACTIVE"),
-    withdrawEnabled: parseBoolean(get("OA_WITHDRAW_ENABLED", false), "OA_WITHDRAW_ENABLED"),
+    withdrawEnabled: parseBoolean(get("OA_WITHDRAW_ENABLED", true), "OA_WITHDRAW_ENABLED"),
     baseUrl: validateBaseUrl(get("OA_BASE_URL", "https://adtekoa.com")),
     appId: String(get("OA_APP_ID", "")).trim(),
     workflowId: requirePositiveInteger(get("OA_WORKFLOW_ID", 602), "OA_WORKFLOW_ID"),

@@ -122,7 +122,7 @@ test("OA 拒绝撤回：NO_PERMISSION 提示联系处理人，结果不明提示
   assert.equal((await getTicket(store, id)).status, "submitted");
 });
 
-test("撤回开关关闭（默认）时直接拒绝，不查单也不调 OA", async (t) => {
+test("撤回开关关闭时直接拒绝，不查单也不调 OA", async (t) => {
   const disabled = await setup(t, { active: true, withdrawEnabled: false });
   await seedSubmitted(disabled.store, { requestId: "1600004" });
   const result = await disabled.run({});
