@@ -107,7 +107,7 @@ submitted ──withdraw（OA 流程撤回成功）──► withdrawn
 - **对话隔离**：同一人换了对话（`/new`、群聊空闲新会话）就清掉旧 inbox。判断规则：两边都有 sessionId 时只认 sessionId；hook 只有 sessionKey 时才用 sessionKey 对。单聊 hook 没带发送人时，从 `…:wecom:direct:<发送人>` 取（发送人码按小写算）；群聊取不到发送人就不收。
 - **上限**：单件 10 MB、合计 25 MB、最多 10 个。收件时超限的不收，下一次回执报 `ATTACHMENT_LIMIT_EXCEEDED`；搬进工单会超限时这批丢弃并报超限，工单不变。
 - 源文件必须在 `{stateDir}/media/inbound/` 或 `{stateDir}/workspace/media/inbound/`（`realpath` 校验）。插件不扫描目录。
-- 提交时图片压缩成 JPEG 嵌进 `wtxqmskftp`，文档转 `base64:` 写 `scfj`。base64 不进库、不进模型。
+- 提交时小图（默认 ≤ 900 KB）原样直通嵌进 `wtxqmskftp`，超预算大图按像素预算（长图保护短边）区域平均下采样并压缩成 JPEG 内嵌（支持 `OA_IMAGE_MAX_BYTES` / `OA_IMAGE_MAX_PIXELS` / `OA_IMAGE_MAX_LONG_EDGE` / `OA_IMAGE_MIN_SHORT_EDGE` 微调）；文档转 `base64:` 写 `scfj`。base64 不进库、不进模型。
 - `message_received` 需要 `oa-workflow-bridge` 与 `wecom-openclaw-plugin` 都设 `hooks.allowConversationAccess: true`。
 
 Docker 必须设 `OPENCLAW_STATE_DIR=/home/node/.openclaw`，否则 staging 不在挂载卷上。
