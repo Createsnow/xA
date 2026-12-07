@@ -269,17 +269,27 @@ export async function discardUnpreparedInbox({ store, stateDir, source, logger }
 export async function getIdentityCache(store, mappingCode) {
   if (!/^[a-f0-9]{24}$/.test(String(mappingCode))) return { oaUserId: "", missCode: "" };
   const rows = await store.db.query(
-    "SELECT oa_user_id, miss_code FROM oa_identity WHERE mapping_code = ? AND expires_at > ?",
+    "SELECT oa_user_id, miss_code, default_campus, default_region FROM oa_identity WHERE mapping_code = ? AND expires_at > ?",
     [mappingCode, store.now()],
   );
-  return { oaUserId: rows[0]?.oa_user_id || "", missCode: rows[0]?.miss_code || "" };
+  const row = rows[0];
+  const result = { oaUserId: row?.oa_user_id || "", missCode: row?.miss_code || "" };
+  if (row?.default_campus) result.defaultCampus = row.default_campus;
+  if (row?.default_region) result.defaultRegion = row.default_region;
+  return result;
 }
 
-export async function setIdentityCache(store, mappingCode, { oaUserId = null, missCode = null }, ttlMs) {
+export async function setIdentityCache(
+  store,
+  mappingCode,
+  { oaUserId = null, missCode = null, defaultCampus = null, defaultRegion = null },
+  ttlMs,
+) {
   if (!/^[a-f0-9]{24}$/.test(String(mappingCode))) return;
+  const expiresAt = store.now() + ttlMs;
   await store.db.run(
-    "REPLACE INTO oa_identity (mapping_code, oa_user_id, miss_code, expires_at) VALUES (?, ?, ?, ?)",
-    [mappingCode, oaUserId, missCode, store.now() + ttlMs],
+    "REPLACE INTO oa_identity (mapping_code, oa_user_id, miss_code, default_campus, default_region, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+    [mappingCode, oaUserId, missCode, defaultCampus || null, defaultRegion || null, expiresAt],
   );
 }
 

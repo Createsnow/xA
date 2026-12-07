@@ -12,23 +12,49 @@ export function attachmentText({ imageCount = 0, documentCount = 0 } = {}) {
   return parts.join("、");
 }
 
-function ticketLines({ summary, location, imageCount, documentCount }) {
+function ticketLines({
+  summary,
+  ticketType,
+  systemName,
+  handlerNames,
+  location,
+  locationSource,
+  imageCount,
+  documentCount,
+  includeHandler = true,
+}) {
   const attachments = attachmentText({ imageCount, documentCount });
+  const locationText = location
+    ? (locationSource === "profile" ? `${location}（默认，不对请直接回复园区名）` : location)
+    : "";
   return [
     `💬 问题：${summary || ""}`,
-    location ? `📍 地点：${location}` : "",
+    ticketType ? `📂 类型：${ticketType}` : "",
+    systemName ? `🖥️ 系统：${systemName}` : "",
+    locationText ? `📍 地点：${locationText}` : "",
+    includeHandler && handlerNames ? `👤 处理人：${handlerNames}` : "",
     attachments ? `📎 附件：${attachments}` : "",
   ].filter(Boolean);
 }
 
 const CHOICES = ["**请回复**", "1. 确认提交", "2. 取消"].join("\n");
 
-/** 本会话确认卡。 */
+/** 本会话确认卡（显性展示类型、系统与处理人，便于员工提交前一句纠偏）。 */
 export function confirmCard(card) {
   const guide = attachmentText(card)
-    ? "还可以继续改文字，或再发图片、文档。"
-    : "内容不对或还缺信息，直接再写一句，或发图片、文档。";
+    ? "类型、系统或地点不对可直接回复修改，也可继续补文字或再发图片、文档。"
+    : "类型、系统或地点不对，直接回复修改（如「改权限申请」「改ERP」「改大磡」），也可继续补文字或发图片、文档。";
   return ["📋 **当前工单**", "", ...ticketLines(card), "", guide].join("\n") + SEP + CHOICES;
+}
+
+/** 需要补充系统 / 地点 / 需求必填项时的精准追问卡。 */
+export function clarifyCard({ summary = "", question = "", options = [] } = {}) {
+  return [
+    summary ? `📝 已记下：${summary}` : "",
+    "",
+    question,
+    ...(Array.isArray(options) ? options : []),
+  ].filter((line, index) => line || (index === 1 && summary)).join("\n");
 }
 
 /** 在另一个对话里留下的待确认单（私聊 ↔ 群聊、`/new` 之后）。 */
@@ -44,11 +70,11 @@ export function otherSessionCard(card) {
   ].join("\n");
 }
 
-export function submittedCard({ summary, location, imageCount, documentCount, requestId, handlerNames }) {
+export function submittedCard({ summary, ticketType, systemName, location, imageCount, documentCount, requestId, handlerNames }) {
   return [
     "✅ **已提交到 OA**",
     "",
-    ...ticketLines({ summary, location, imageCount, documentCount }),
+    ...ticketLines({ summary, ticketType, systemName, location, imageCount, documentCount, includeHandler: false }),
     /^\d+$/.test(String(requestId || "")) ? `🎫 工单号：${requestId}` : "",
     handlerNames ? `👤 处理人：${handlerNames}` : "",
   ].filter((line, index) => line || index === 1).join("\n");

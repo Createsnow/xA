@@ -1,7 +1,7 @@
 import path from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { loadBridgeConfig } from "./src/config.mjs";
+import { loadBridgeConfig, loadCampusMap } from "./src/config.mjs";
 import { createMysqlDb, ensureSchema } from "./src/db.mjs";
 import { createIdentityResolver } from "./src/identity/resolve.mjs";
 import { closeImageWorkers } from "./src/image-embed.mjs";
@@ -84,7 +84,7 @@ const plugin = {
         logger: api.logger,
         dependencies: {
           identityAdapter: async (store, config) => {
-            identityResolver ||= createIdentityResolver({ store, oaBaseUrl: config.baseUrl });
+            identityResolver ||= createIdentityResolver({ store, oaBaseUrl: config.baseUrl, loadCampusMap });
             return identityResolver;
           },
         },

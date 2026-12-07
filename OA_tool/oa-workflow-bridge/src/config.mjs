@@ -2,6 +2,9 @@ import { readFile, stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const SYSTEMS_URL = new URL("../systems.json", import.meta.url);
+const DEMAND_TYPES_URL = new URL("../demand-types.json", import.meta.url);
+const TAXONOMY_URL = new URL("../taxonomy.json", import.meta.url);
+const CAMPUS_MAP_URL = new URL("../campus-map.json", import.meta.url);
 
 export const TICKET_TYPE_NAMES = Object.freeze(["运维支持", "权限申请", "IT需求"]);
 export const DEFAULT_INBOX_TTL_MINUTES = 30;
@@ -175,4 +178,34 @@ export function parseSystems(raw) {
 
 export async function loadSystems() {
   return parseSystems(await readJsonFile(SYSTEMS_URL));
+}
+
+export async function loadDemandTypes() {
+  try {
+    const raw = await readJsonFile(DEMAND_TYPES_URL);
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) return raw;
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
+  return null;
+}
+
+export async function loadTaxonomy() {
+  try {
+    const raw = await readJsonFile(TAXONOMY_URL);
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) return raw;
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
+  return null;
+}
+
+export async function loadCampusMap() {
+  try {
+    const raw = await readJsonFile(CAMPUS_MAP_URL);
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) return raw;
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
+  return null;
 }

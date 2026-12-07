@@ -1,5 +1,6 @@
 import { getIdentityCache, setIdentityCache } from "../store.mjs";
 import { identityCode } from "../trust.mjs";
+import { DEFAULT_CAMPUS_MAP, resolveCampusFromHrm } from "./campus-map.mjs";
 import { IDENTITY_CODES, IdentityError } from "./errors.mjs";
 import { OaHrmClient } from "./oa-hrm.mjs";
 import { WecomClient } from "./wecom-client.mjs";
@@ -22,8 +23,9 @@ export function alignWorkcode({ userid, extattrJobNumber }) {
 }
 
 /**
- * 企微加密 SenderId → OA 人员 id。查找键 mappingCode = SHA-256(SenderId) 截前 24 位（与工单 sender_code 相同）。
- * 明文 userid / 工号不落库、不打日志。企微 / 人事 HTTP 不重试。
+ * 企微加密 SenderId → OA 人员 id（附带非敏感默认园区 / 大区枚举）。
+ * 查找键 mappingCode = SHA-256(SenderId) 截前 24 位（与工单 sender_code 相同）。
+ * 明文 userid / 工号 / 姓名不落库、不打日志。企微 / 人事 HTTP 不重试。
  */
 export function createIdentityResolver({
   store,
@@ -31,10 +33,23 @@ export function createIdentityResolver({
   fetchImpl = globalThis.fetch,
   wecomClient,
   hrmClient,
+  campusMap = DEFAULT_CAMPUS_MAP,
+  loadCampusMap,
   includePlainUserid = false,
 } = {}) {
   const wecom = wecomClient || new WecomClient({ fetchImpl });
   const hrm = hrmClient || new OaHrmClient({ baseUrl: oaBaseUrl, fetchImpl });
+
+  async function currentCampusMap() {
+    if (typeof loadCampusMap === "function") {
+      try {
+        return (await loadCampusMap()) || campusMap || DEFAULT_CAMPUS_MAP;
+      } catch {
+        return campusMap || DEFAULT_CAMPUS_MAP;
+      }
+    }
+    return campusMap || DEFAULT_CAMPUS_MAP;
+  }
 
   async function resolve(senderId) {
     const raw = String(senderId || "").trim();
@@ -43,7 +58,12 @@ export function createIdentityResolver({
     }
     const mappingCode = identityCode(raw);
     const cached = await getIdentityCache(store, mappingCode);
-    if (cached.oaUserId) return { mappingCode, oaUserId: cached.oaUserId };
+    if (cached.oaUserId) {
+      const hit = { mappingCode, oaUserId: cached.oaUserId };
+      if (cached.defaultCampus) hit.defaultCampus = cached.defaultCampus;
+      if (cached.defaultRegion) hit.defaultRegion = cached.defaultRegion;
+      return hit;
+    }
     if (cached.missCode) {
       throw new IdentityError("WeCom identity lookup recently failed", { code: cached.missCode });
     }
@@ -51,9 +71,22 @@ export function createIdentityResolver({
     try {
       const lookedUp = await wecom.lookupUserid(raw);
       const workcode = alignWorkcode(lookedUp);
-      const oaUserId = await hrm.lookupUserIdByWorkcode(workcode);
-      await setIdentityCache(store, mappingCode, { oaUserId }, IDENTITY_HIT_TTL_MS);
+      let oaUserId = "";
+      let defaultCampus = "";
+      let defaultRegion = "";
+      if (typeof hrm.lookupIdentityByWorkcode === "function") {
+        const hrmInfo = await hrm.lookupIdentityByWorkcode(workcode);
+        oaUserId = hrmInfo.oaUserId;
+        const resolvedLoc = resolveCampusFromHrm(hrmInfo, await currentCampusMap());
+        defaultCampus = resolvedLoc.defaultCampus;
+        defaultRegion = resolvedLoc.defaultRegion;
+      } else {
+        oaUserId = await hrm.lookupUserIdByWorkcode(workcode);
+      }
+      await setIdentityCache(store, mappingCode, { oaUserId, defaultCampus, defaultRegion }, IDENTITY_HIT_TTL_MS);
       const result = { mappingCode, oaUserId };
+      if (defaultCampus) result.defaultCampus = defaultCampus;
+      if (defaultRegion) result.defaultRegion = defaultRegion;
       if (includePlainUserid) result.userid = lookedUp.userid;
       return result;
     } catch (error) {

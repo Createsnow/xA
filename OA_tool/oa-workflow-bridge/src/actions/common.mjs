@@ -27,11 +27,15 @@ export function isSameSession(ticket, trust) {
   return Boolean(ticket?.session && trust?.session && ticket.session === trust.session);
 }
 
-/** 回执里回显给员工的问题预览、地点、附件计数。 */
+/** 回执里回显给员工的问题预览、类型、系统、处理人、地点、附件计数。 */
 export function cardFields(ticket) {
   return {
     summary: ticket?.draft?.summary || null,
+    ticketType: ticket?.draft?.ticketType || ticket?.ticketType || null,
+    systemName: ticket?.draft?.systemName || ticket?.systemName || null,
+    handlerNames: ticket?.draft?.handlerNames || "",
     location: pendingFaultLocation(ticket) || null,
+    locationSource: ticket?.draft?.locationSource || "",
     ...summarizeStaged(ticket?.staged || []),
   };
 }

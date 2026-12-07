@@ -1079,8 +1079,11 @@ test("确认卡由插件拼好：replyZh 就是员工看到的整段", async (t)
     "📋 **当前工单**",
     "",
     "💬 问题：越南A栋二楼MES终端提示登录失败",
+    "📂 类型：运维支持",
+    "🖥️ 系统：MES系统（越南B部）",
+    "👤 处理人：庞立亮、阮氏秋香",
     "",
-    "内容不对或还缺信息，直接再写一句，或发图片、文档。",
+    "类型、系统或地点不对，直接回复修改（如「改权限申请」「改ERP」「改大磡」），也可继续补文字或发图片、文档。",
     "",
     "---",
     "",
@@ -1108,7 +1111,15 @@ test("submitNow：员工原话要求直接提交时，一次调用建单并提�
   }));
   assert.equal(result.code, "SUBMITTED");
   assert.equal(createCount, 1);
-  assert.equal(result.replyZh, "✅ **已提交到 OA**\n\n💬 问题：越南A栋二楼MES终端提示登录失败\n🎫 工单号：1600001\n👤 处理人：庞立亮、阮氏秋香");
+  assert.equal(result.replyZh, [
+    "✅ **已提交到 OA**",
+    "",
+    "💬 问题：越南A栋二楼MES终端提示登录失败",
+    "📂 类型：运维支持",
+    "🖥️ 系统：MES系统（越南B部）",
+    "🎫 工单号：1600001",
+    "👤 处理人：庞立亮、阮氏秋香",
+  ].join("\n"));
   assert.equal(await getActiveTicket(stateStore, (await getTicket(stateStore, (await stateStore.db.query("SELECT confirmation_id FROM oa_ticket"))[0].confirmation_id)).identity), null);
 });
 
@@ -1160,11 +1171,29 @@ test("规则未命中兜底的单：台账记运维支持 / 其他，地点为�
     stateStore,
     dependencies: dependencies({ createRequest: async () => ({ requestId: "1600003" }) }),
   });
-  const { ticketType: _type, systemName: _system, ...rest } = draft("IT-20260805-121900-LDG2");
-  const prepared = parse(await factory(context()).execute("call-1", { action: "prepare", draft: rest }));
+  const prepared = parse(await factory(context()).execute("call-1", {
+    action: "prepare",
+    draft: { problemDescription: "帮我处理一下这件事。" },
+  }));
   assert.equal(prepared.code, "AWAITING_CONFIRMATION");
   const pending = await getTicket(stateStore, prepared.confirmationId);
   assert.deepEqual([pending.ticketType, pending.systemName, pending.location], ["运维支持", "其他", null]);
+});
+
+test("省略类型与系统时插件预分诊识别越南 MES 但厂区不明确，返回 NEED_LOCATION", async (t) => {
+  const stateDir = await mkdtemp(path.join(os.tmpdir(), "xa-oa-preclf-"));
+  t.after(() => rm(stateDir, { recursive: true, force: true }));
+  await mkdir(path.join(stateDir, "media", "inbound"), { recursive: true });
+  const factory = createOAWorkflowToolFactory({
+    stateDir,
+    stateStore: createTestStore(),
+    dependencies: dependencies({ createRequest: async () => ({ requestId: "1600004" }) }),
+  });
+  const { ticketType: _type, systemName: _system, ...rest } = draft("IT-20260805-121900-MES1");
+  const res = parse(await factory(context()).execute("call-1", { action: "prepare", draft: rest }));
+  assert.equal(res.code, "NEED_LOCATION");
+  assert.match(res.replyZh, /越南B部/);
+  assert.match(res.replyZh, /越南C部/);
 });
 
 test("status context：含糊回复先请改口再重发确认卡；报了 OA 单号先说明不能按号查", async (t) => {

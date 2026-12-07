@@ -1,11 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { limitExceeded, MAX_STAGED_ATTACHMENTS, moveStagedFiles, stagedBytes, summarizeStaged } from "../attachments.mjs";
+import { classifyDraft } from "../classifier.mjs";
 import { clearInboxItems, moveInboxToTicket } from "../inbox.mjs";
 import { hintZhFor } from "../hints.mjs";
 import { maskFileNames } from "../log-redact.mjs";
-import { allocateExternalTicketId, normalizeDraft } from "../mapping.mjs";
+import { allocateExternalTicketId, DEFAULT_DEMAND_TYPES, normalizeDraft, summarize } from "../mapping.mjs";
 import { OAClientError } from "../oa-client.mjs";
-import { confirmCard, INBOX_EXPIRED, reconcileCard, replacedOtherPrefix } from "../reply.mjs";
+import { clarifyCard, confirmCard, INBOX_EXPIRED, reconcileCard, replacedOtherPrefix } from "../reply.mjs";
 import {
   expireTicket,
   getActiveTicket,
@@ -45,13 +46,18 @@ function identityAdapterOn(config) {
   return (config.identity?.adapter || "on") === "on";
 }
 
-async function resolveOaRequesterId({ store, config, ctx, deps }) {
-  if (!identityAdapterOn(config)) return "";
+async function resolveOaIdentity({ store, config, ctx, deps }) {
+  if (!identityAdapterOn(config)) return { oaUserId: "", defaultCampus: "", defaultRegion: "" };
   const adapter = await deps.identityAdapter(store, config);
-  if (!adapter?.resolve) return "";
+  if (!adapter?.resolve) return { oaUserId: "", defaultCampus: "", defaultRegion: "" };
   try {
     const result = await adapter.resolve(ctx.requesterSenderId);
-    return /^\d{1,18}$/.test(String(result?.oaUserId || "")) ? String(result.oaUserId) : "";
+    const oaUserId = /^\d{1,18}$/.test(String(result?.oaUserId || "")) ? String(result.oaUserId) : "";
+    return {
+      oaUserId,
+      defaultCampus: String(result?.defaultCampus || "").trim(),
+      defaultRegion: String(result?.defaultRegion || "").trim(),
+    };
   } catch (error) {
     if (error instanceof OAClientError) throw error;
     throw new OAClientError(error?.message || "OA identity lookup failed", {
@@ -62,6 +68,7 @@ async function resolveOaRequesterId({ store, config, ctx, deps }) {
 
 /**
  * prepare：生成一张待确认单。
+ * - 先经插件预分诊（泛用规则 + HRM 默认园区画像）；缺系统 / 缺地点 / 缺需求必填项时返回精准追问卡，不写待确认单；
  * - 此人已有待确认单：作废它，由新单替换。同一对话里是改稿（旧单附件带到新单）；
  *   另一个对话里是报新问题（旧单附件随旧单清掉）。提交中 / 待对账的单仍挡住。
  * - 本轮与 inbox 里的附件全部认领进新单。
@@ -70,16 +77,21 @@ async function resolveOaRequesterId({ store, config, ctx, deps }) {
 export async function prepare(env) {
   const { store, stateDir, config, ctx, trust, params, logger, deps } = env;
   const now = storeNow(store);
-  const draft = normalizeDraft({
-    ...(params.draft || {}),
-    externalTicketId: allocateExternalTicketId(ctx, now),
-  }, await deps.loadSystems());
-  await assertExternalIdReusable(store, draft.externalTicketId);
+  const externalTicketId = allocateExternalTicketId(ctx, now);
+  await assertExternalIdReusable(store, externalTicketId);
   // 先拦对账中的单再查身份：被拦下的员工不必打企微 / 人事接口。
   const blocking = await getActiveTicket(store, trust.identity);
   if (blocking && !isExpired(blocking, now) && blocking.status !== "awaiting_confirmation") return reconcilePayload(blocking);
 
-  const oaRequesterId = await resolveOaRequesterId({ store, config, ctx, deps });
+  const [systems, demandTypes, taxonomy, campusMap] = await Promise.all([
+    deps.loadSystems(),
+    deps.loadDemandTypes ? deps.loadDemandTypes() : Promise.resolve(null),
+    deps.loadTaxonomy ? deps.loadTaxonomy() : Promise.resolve(null),
+    deps.loadCampusMap ? deps.loadCampusMap() : Promise.resolve(null),
+  ]);
+
+  const identity = await resolveOaIdentity({ store, config, ctx, deps });
+  const oaRequesterId = identity.oaUserId;
   if (!oaRequesterId) {
     return {
       ok: false,
@@ -87,6 +99,30 @@ export async function prepare(env) {
       message: "The verified WeCom sender is not mapped to an OA resource ID.",
     };
   }
+
+  const classified = classifyDraft(params.draft || {}, {
+    systems,
+    taxonomy,
+    userProfile: identity,
+    campusMap: campusMap || undefined,
+  });
+  if (classified.clarification) {
+    const summary = summarize(params.draft?.problemDescription || "");
+    return {
+      ok: true,
+      code: classified.clarification.code,
+      clarification: classified.clarification,
+      replyZh: clarifyCard({ summary, ...classified.clarification }),
+    };
+  }
+
+  const draft = normalizeDraft({
+    ...classified.draft,
+    externalTicketId,
+  }, {
+    ...systems,
+    demandTypes: demandTypes || DEFAULT_DEMAND_TYPES,
+  });
 
   const confirmationId = newConfirmationId();
   const expiresAt = now + config.pendingTtlHours * 60 * 60 * 1000;
@@ -144,7 +180,15 @@ export async function prepare(env) {
   logger?.info?.(`[oa-workflow-bridge] prepare staged ${staged.length} attachment(s)${replaced ? " (replaced previous)" : ""}`);
   await maybeCleanup(store, stateDir, now);
 
-  const card = { summary: draft.summary, location: draft.location, ...summarizeStaged(staged) };
+  const card = {
+    summary: draft.summary,
+    ticketType: draft.ticketType,
+    systemName: draft.systemName,
+    handlerNames: draft.handlerNames,
+    location: draft.location,
+    locationSource: draft.locationSource,
+    ...summarizeStaged(staged),
+  };
   let prefix = "";
   if (replaced && !replaced.sameMessage) {
     prefix = replaced.sameSession ? "📝 已补充描述\n\n" : replacedOtherPrefix(replaced.summary);
@@ -169,7 +213,9 @@ export async function prepare(env) {
       externalTicketId: draft.externalTicketId,
       ticketType: draft.ticketType,
       systemName: draft.systemName,
+      handlerNames: draft.handlerNames || "",
       location: draft.location || null,
+      locationSource: draft.locationSource || null,
       problemSummary: draft.summary,
       ...summarizeStaged(staged),
     },

@@ -5,6 +5,16 @@ import { loadSystems } from "../src/config.mjs";
 
 const AGENTS_URL = new URL("../../../openclaw/workspace/AGENTS.md", import.meta.url);
 
+/** 从 AGENTS.md「- **权限申请**：下表全部，不含 `...`」提取排除项。 */
+function parseExcludes(markdown, ticketType) {
+  const line = markdown
+    .split(/\n/)
+    .find((entry) => entry.includes(`**${ticketType}**`) && entry.includes("不含"));
+  if (!line) return new Set();
+  const names = [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1].trim()).filter(Boolean);
+  return new Set(names);
+}
+
 /** 读 AGENTS.md「系统 → 建议责任人」表，按文中规则推出三类工单允许的系统。 */
 function parseAgentSystemLists(markdown) {
   const all = [];
@@ -21,9 +31,8 @@ function parseAgentSystemLists(markdown) {
     if (!name || name === "所属系统" || /^-+$/.test(name.replace(/\s/g, ""))) continue;
     all.push(name);
   }
-  const computers = all.filter((name) => name.startsWith("电脑/打印机/网络问题"));
-  const permissionExclude = new Set([...computers, "OA开发支持", "ERP开发支持", "北森招聘系统"]);
-  const demandExclude = new Set([...permissionExclude, "邮箱系统（国内）"]);
+  const permissionExclude = parseExcludes(markdown, "权限申请");
+  const demandExclude = parseExcludes(markdown, "IT需求");
   return new Map([
     ["运维支持", new Set(all)],
     ["权限申请", new Set(all.filter((name) => !permissionExclude.has(name)))],

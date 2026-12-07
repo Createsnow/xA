@@ -1,0 +1,248 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { classifyDraft, normalizeSystemPunctuation, resolveCanonicalSystemName } from "../src/classifier.mjs";
+import { loadSystems, loadTaxonomy } from "../src/config.mjs";
+import { createOAWorkflowToolFactory } from "../src/tool.mjs";
+import { createTestStore } from "./helpers.mjs";
+
+const parse = (r) => JSON.parse(r.content[0].text);
+
+test("三类默认模型：未识别出 IT 需求 / 权限申请时一律默认运维支持", async () => {
+  const [systems, taxonomy] = await Promise.all([loadSystems(), loadTaxonomy()]);
+  const cases = [
+    "OA里的费用报销流程需要退回上一个节点",
+    "ERP里这张入库单帮忙反审核一下",
+    "智园电脑蓝屏无法开机",
+    "我的ERP密码忘记了，麻烦重置密码",
+    "邮箱账号被锁定了，请帮忙解锁",
+    "大磡产线3D测试工站报工失败",
+  ];
+  for (const problemDescription of cases) {
+    const res = classifyDraft({ problemDescription }, { systems, taxonomy });
+    assert.equal(res.draft.ticketType, "运维支持", `期望运维支持: ${problemDescription}`);
+  }
+});
+
+test("三类精准识别：IT 需求即使背景包含故障词也不误判为运维支持", async () => {
+  const [systems, taxonomy] = await Promise.all([loadSystems(), loadTaxonomy()]);
+  const cases = [
+    "目前报销审批流转很慢且无法自动带出预算，希望优化流程新增字段并自动校验",
+    "因为现有人手工核对经常出错，需要新增一张ERP生产日报报表并支持自动同步",
+    "申请在OA新建一个外协加工审批流程",
+    "ERP系统需要新增一个成品仓库和对应的库位",
+  ];
+  for (const problemDescription of cases) {
+    const res = classifyDraft({ problemDescription, demandType: "流程优化", monthlyHours: 8 }, { systems, taxonomy });
+    assert.equal(res.draft.ticketType, "IT需求", `期望IT需求: ${problemDescription}`);
+  }
+});
+
+test("三类精准识别：IT 需求缺必填项时主动返回 NEED_DEMAND_FIELDS 追问", async () => {
+  const [systems, taxonomy] = await Promise.all([loadSystems(), loadTaxonomy()]);
+  const res = classifyDraft({ problemDescription: "OA报销流程希望新增一个成本中心字段" }, { systems, taxonomy });
+  assert.equal(res.draft.ticketType, "IT需求");
+  assert.equal(res.clarification?.code, "NEED_DEMAND_FIELDS");
+});
+
+test("三类精准识别：权限申请（新账号/权限增减/审批人变更），与密码重置/解锁严格区分", async () => {
+  const [systems, taxonomy] = await Promise.all([loadSystems(), loadTaxonomy()]);
+  const permCases = [
+    "帮新入职同事开通OA账号和审批权限",
+    "需要开通ERP采购订单导出权限",
+    "请帮忙开通文件管理系统权限，允许读写研发共享文件夹",
+    "请在报销审批节点增加审批人",
+    "智园研发同事需要开通外网访问权限",
+  ];
+  for (const problemDescription of permCases) {
+    const res = classifyDraft({ problemDescription }, { systems, taxonomy });
+    assert.equal(res.draft.ticketType, "权限申请", `期望权限申请: ${problemDescription}`);
+  }
+});
+
+test("系统边界消歧 1：企微工作台入口操作 OA 业务本体归 OA系统，企微本体故障归企业微信", async () => {
+  const [systems, taxonomy] = await Promise.all([loadSystems(), loadTaxonomy()]);
+  const oaInWecom = classifyDraft({ problemDescription: "企业微信工作台里找不到补卡流程和报销套打" }, { systems, taxonomy });
+  assert.equal(oaInWecom.draft.systemName, "OA系统");
+
+  const wecomCore = classifyDraft({ problemDescription: "新同事企业微信登不上，提示需要重新邀请实名认证" }, { systems, taxonomy });
+  assert.equal(wecomCore.draft.systemName, "企业微信");
+});
+
+test("系统边界消歧 2：终端客户端安装/打不开归电脑运维，账号密码权限归业务系统", async () => {
+  const [systems, taxonomy] = await Promise.all([loadSystems(), loadTaxonomy()]);
+  const install = classifyDraft(
+    { problemDescription: "智园同事电脑需要重新安装金蝶ERP客户端，桌面图标误删了" },
+    { systems, taxonomy },
+  );
+  assert.equal(install.draft.systemName, "电脑/打印机/网络问题（智园）");
+
+  const account = classifyDraft(
+    { problemDescription: "智园同事ERP账号密码忘记，麻烦重置一下" },
+    { systems, taxonomy },
+  );
+  assert.equal(account.draft.systemName, "ERP（金蝶）系统");
+});
+
+test("系统边界消歧 3：产线测试/过站归 MES，办公电脑/弱电监控归电脑运维", async () => {
+  const [systems, taxonomy] = await Promise.all([loadSystems(), loadTaxonomy()]);
+  const mes = classifyDraft(
+    { problemDescription: "大磡产线3D干涉仪扫码过站失败，AdtekTools报错" },
+    { systems, taxonomy },
+  );
+  assert.equal(mes.draft.systemName, "MES系统（大磡）");
+
+  const infra = classifyDraft(
+    { problemDescription: "深汕车间门口监控摄像头无画面，考勤机也连不上网" },
+    { systems, taxonomy },
+  );
+  assert.equal(infra.draft.systemName, "电脑/打印机/网络问题（深汕）");
+});
+
+test("系统边界消歧 4：单据编号前缀高置信度命中 ERP / OA，邮箱+文件系统合并归邮箱", async () => {
+  const [systems, taxonomy] = await Promise.all([loadSystems(), loadTaxonomy()]);
+  const erpPrefix = classifyDraft({ problemDescription: "单号 CGDD2026110012 麻烦协助反审核" }, { systems, taxonomy });
+  assert.equal(erpPrefix.draft.systemName, "ERP（金蝶）系统");
+
+  const oaPrefix = classifyDraft({ problemDescription: "报销单 FYBX-20261108-0023 请退回修改" }, { systems, taxonomy });
+  assert.equal(oaPrefix.draft.systemName, "OA系统");
+
+  const mailAndFile = classifyDraft(
+    { problemDescription: "帮智园新员工同时开通企业邮箱和文件管理系统账号" },
+    { systems, taxonomy },
+  );
+  assert.equal(mailAndFile.draft.ticketType, "权限申请");
+  assert.equal(mailAndFile.draft.systemName, "邮箱系统（国内）");
+});
+
+test("越南语与错别字容错：越语自动判越南大区，宿迁自动映射泗洪", async () => {
+  const [systems, taxonomy] = await Promise.all([loadSystems(), loadTaxonomy()]);
+  const vnPc = classifyDraft({ problemDescription: "Máy tính bị treo không mở được file" }, { systems, taxonomy });
+  assert.equal(vnPc.draft.systemName, "电脑/打印机/网络问题（越南）");
+  assert.equal(vnPc.draft.location, "越南");
+
+  const suqian = classifyDraft({ problemDescription: "宿迁厂区点脑开机司机，打不了印" }, { systems, taxonomy });
+  assert.equal(suqian.draft.systemName, "电脑/打印机/网络问题（泗洪）");
+  assert.equal(suqian.draft.location, "泗洪");
+});
+
+test("HRM 默认园区画像：正文没写园区时自动补全并标注 profile，正文明确写了其他园区时覆盖默认", async () => {
+  const [systems, taxonomy] = await Promise.all([loadSystems(), loadTaxonomy()]);
+  const fromProfile = classifyDraft(
+    { problemDescription: "电脑蓝屏无法开机" },
+    { systems, taxonomy, userProfile: { defaultCampus: "大磡", defaultRegion: "国内" } },
+  );
+  assert.equal(fromProfile.clarification, null);
+  assert.equal(fromProfile.draft.systemName, "电脑/打印机/网络问题（大磡）");
+  assert.equal(fromProfile.draft.location, "大磡");
+  assert.equal(fromProfile.draft.locationSource, "profile");
+
+  const overrideByText = classifyDraft(
+    { problemDescription: "深汕园区打印机卡纸了" },
+    { systems, taxonomy, userProfile: { defaultCampus: "大磡", defaultRegion: "国内" } },
+  );
+  assert.equal(overrideByText.draft.systemName, "电脑/打印机/网络问题（深汕）");
+  assert.equal(overrideByText.draft.location, "深汕");
+  assert.equal(overrideByText.draft.locationSource, "text");
+
+  const noProfileNoText = classifyDraft(
+    { problemDescription: "电脑蓝屏无法开机" },
+    { systems, taxonomy, userProfile: null },
+  );
+  assert.equal(noProfileNoText.clarification?.code, "NEED_LOCATION");
+  assert.ok(noProfileNoText.clarification.options.some((opt) => opt.includes("智园")));
+});
+
+test("高歧义零命中短句：裸「忘记密码」「开通权限」反问具体系统，不静默掉进其他", async () => {
+  const [systems, taxonomy] = await Promise.all([loadSystems(), loadTaxonomy()]);
+  const barePwd = classifyDraft({ problemDescription: "忘记密码了，麻烦帮忙重置一下" }, { systems, taxonomy });
+  assert.equal(barePwd.clarification?.code, "NEED_SYSTEM_CLARIFICATION");
+
+  const barePerm = classifyDraft({ problemDescription: "麻烦帮我开通一下权限" }, { systems, taxonomy });
+  assert.equal(barePerm.clarification?.code, "NEED_SYSTEM_CLARIFICATION");
+});
+
+test("确认卡一句纠偏：模型显式传入精确系统时尊重模型选择", async () => {
+  const [systems, taxonomy] = await Promise.all([loadSystems(), loadTaxonomy()]);
+  const corrected = classifyDraft(
+    { ticketType: "权限申请", systemName: "OA系统", problemDescription: "改OA权限申请：需要查看部门表单" },
+    { systems, taxonomy },
+  );
+  assert.equal(corrected.clarification, null);
+  assert.equal(corrected.draft.ticketType, "权限申请");
+  assert.equal(corrected.draft.systemName, "OA系统");
+});
+
+test("越南分部与半角括号兼容：未分拆时平滑回退到越南，分拆后直接命中具体部别", async () => {
+  const systems = await loadSystems();
+  assert.equal(normalizeSystemPunctuation("文件管理系统(国内）"), "文件管理系统（国内）");
+  assert.equal(resolveCanonicalSystemName("文件管理系统(国内）", systems), "文件管理系统（国内）");
+  assert.equal(resolveCanonicalSystemName("电脑/打印机/网络问题（越南B部）", systems), "电脑/打印机/网络问题（越南）");
+
+  const splitSystems = {
+    options: new Map([...systems.options, ["电脑/打印机/网络问题（越南B部）", 99]]),
+    handlers: new Map([...systems.handlers, ["电脑/打印机/网络问题（越南B部）", "8254"]]),
+    names: new Map([...systems.names, ["电脑/打印机/网络问题（越南B部）", "吴宇文"]]),
+    typeSystems: new Map([
+      ["运维支持", new Set([...systems.typeSystems.get("运维支持"), "电脑/打印机/网络问题（越南B部）"])],
+      ["权限申请", new Set([...systems.typeSystems.get("权限申请"), "电脑/打印机/网络问题（越南B部）"])],
+      ["IT需求", new Set([...systems.typeSystems.get("IT需求"), "电脑/打印机/网络问题（越南B部）"])],
+    ]),
+  };
+  const taxonomy = await loadTaxonomy();
+  const splitHit = classifyDraft({ problemDescription: "越南二厂电脑无法开机" }, { systems: splitSystems, taxonomy });
+  assert.equal(splitHit.draft.systemName, "电脑/打印机/网络问题（越南B部）");
+  assert.equal(splitHit.draft.location, "越南B部");
+
+  const splitGeneric = classifyDraft({ problemDescription: "越南电脑无法开机" }, { systems: splitSystems, taxonomy });
+  assert.equal(splitGeneric.clarification?.code, "NEED_LOCATION");
+  assert.ok(splitGeneric.clarification.options.some((opt) => opt.includes("越南B部")));
+});
+
+test("端到端 prepare：HRM 默认园区自动补全在确认卡标注「默认，不对请直接回复园区名」", async (t) => {
+  const stateDir = await mkdtemp(path.join(os.tmpdir(), "xa-oa-profile-card-"));
+  t.after(() => rm(stateDir, { recursive: true, force: true }));
+  await mkdir(path.join(stateDir, "media", "inbound"), { recursive: true });
+  const factory = createOAWorkflowToolFactory({
+    stateDir,
+    stateStore: createTestStore(),
+    dependencies: {
+      loadConfig: async () => ({
+        active: true,
+        baseUrl: "https://adtekoa.com",
+        workflowId: 602,
+        isnextflow: "0",
+        attachmentFieldName: "scfj",
+        pendingTtlHours: 24,
+        maxAttachmentBytes: 1024 * 1024,
+        maxTotalAttachmentBytes: 2 * 1024 * 1024,
+        inboxTtlMinutes: 30,
+        identity: { adapter: "on" },
+      }),
+      identityAdapter: {
+        resolve: async () => ({
+          mappingCode: "map-profile-1",
+          oaUserId: "30001",
+          defaultCampus: "智园",
+          defaultRegion: "国内",
+        }),
+      },
+      clientFactory: () => ({ createRequest: async () => ({ requestId: "1700001" }) }),
+    },
+  });
+  const ctx = { messageChannel: "wecom", requesterSenderId: "wecom-user-prof", sessionKey: "wecom:direct:p1", sessionId: "sess-p1" };
+  const prepared = parse(await factory(ctx).execute("call-1", {
+    action: "prepare",
+    draft: { problemDescription: "打印机卡纸打不了印" },
+  }));
+  assert.equal(prepared.code, "AWAITING_CONFIRMATION");
+  assert.equal(prepared.summary.ticketType, "运维支持");
+  assert.equal(prepared.summary.systemName, "电脑/打印机/网络问题（智园）");
+  assert.equal(prepared.summary.location, "智园");
+  assert.match(prepared.replyZh, /📍 地点：智园（默认，不对请直接回复园区名）/);
+  assert.match(prepared.replyZh, /📂 类型：运维支持/);
+  assert.match(prepared.replyZh, /🖥️ 系统：电脑\/打印机\/网络问题（智园）/);
+  assert.match(prepared.replyZh, /👤 处理人：郑鹏程/);
+});

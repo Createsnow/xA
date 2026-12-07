@@ -4,7 +4,7 @@ import { prepare } from "./actions/prepare.mjs";
 import { status } from "./actions/status.mjs";
 import { submitConfirmed } from "./actions/submit.mjs";
 import { withdraw } from "./actions/withdraw.mjs";
-import { loadBridgeConfig, loadSystems } from "./config.mjs";
+import { loadBridgeConfig, loadCampusMap, loadDemandTypes, loadSystems, loadTaxonomy } from "./config.mjs";
 import { withHintZh } from "./hints.mjs";
 import { lookupRequesterProfile } from "./hrm-profile.mjs";
 import { getSharedOAClient, OAClientError } from "./oa-client.mjs";
@@ -100,14 +100,14 @@ const PARAMETERS = {
       description: "prepare 的业务底稿。不要传 OA 字段名、人员 id、工单号。",
       properties: {
         externalTicketId: { type: "string", description: "不要传。内部幂等号由插件生成，传入也会被忽略。" },
-        ticketType: { type: "string", enum: ["运维支持", "权限申请", "IT需求"], description: "工单类型。规则未命中时不传，插件按运维支持。" },
-        systemName: { type: "string", description: "所属系统，必须与当前类型允许清单完全一致。规则未命中时不传，插件按「其他」。" },
-        location: { type: "string", description: "故障地点。仅电脑/打印机/网络问题传入：智园 / 大磡 / 深汕 / 越南 / 光明 / 泗洪，或员工回的字母 A–F。不要写进 problemDescription。" },
-        problemDescription: { type: "string", description: "只抄员工文字。短句短抄；长文或断续多轮按顺序合并。不要写地点、见图、未说明。确认卡不要贴这一段。" },
+        ticketType: { type: "string", enum: ["运维支持", "权限申请", "IT需求"], description: "工单类型。未识别到权限申请 / IT需求 时传运维支持或省略，插件默认运维支持。" },
+        systemName: { type: "string", description: "所属系统，优先传精确系统名；带地点系统未知园区时可传系统大类（电脑/打印机/网络问题 / 邮箱系统 / 文件管理系统 / MES系统），不确定时省略由插件预分诊或兜底。" },
+        location: { type: "string", description: "故障地点。员工本单明确说明时传入：智园 / 大磡 / 深汕 / 光明 / 泗洪 / 越南(含A-D部)，或字母 A–F。不要写进 problemDescription。" },
+        problemDescription: { type: "string", description: "只抄员工文字（中文或越南语原话）。短句短抄；长文或断续多轮按顺序合并。不要写提交口令、见图、未说明。" },
         impactScope: { type: "string", description: "可选。员工没说就不要传。" },
         occurredAt: { type: "string", description: "可选。员工没说就不要传。" },
         attemptedMeasures: { type: "string", description: "可选。员工没说就不要传。" },
-        demandType: { type: "string", enum: ["流程新建", "流程优化", "数据处理", "集成对接"], description: "仅 IT 需求必填。" },
+        demandType: { type: "string", description: "仅 IT 需求必填（流程新建 / 流程优化 / 数据处理 / 集成对接等 OA 枚举）。" },
         monthlyHours: { type: "number", minimum: 0, description: "仅 IT 需求必填，月节约工时，≥0。" },
       },
       required: ["problemDescription"],
@@ -127,6 +127,9 @@ export function createOAWorkflowToolFactory({ stateDir, stateStore, resolveState
   const deps = {
     loadConfig: dependencies.loadConfig || loadBridgeConfig,
     loadSystems: dependencies.loadSystems || loadSystems,
+    loadDemandTypes: dependencies.loadDemandTypes || loadDemandTypes,
+    loadTaxonomy: dependencies.loadTaxonomy || loadTaxonomy,
+    loadCampusMap: dependencies.loadCampusMap || loadCampusMap,
     clientFactory: dependencies.clientFactory || ((config) => getSharedOAClient({ config })),
     lookupProfile: dependencies.lookupRequesterProfile || lookupRequesterProfile,
     identityAdapter: typeof adapter === "function" ? adapter : async () => adapter || null,

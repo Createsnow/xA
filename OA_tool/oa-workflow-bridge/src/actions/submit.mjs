@@ -131,6 +131,8 @@ async function createInOa({ store, stateDir, logger, deps, config, params }, tic
     requestId: created.requestId,
     externalTicketId: ticket.externalTicketId,
     summary: ticket.draft?.summary || null,
+    ticketType: ticket.draft?.ticketType || ticket.ticketType || null,
+    systemName: ticket.draft?.systemName || ticket.systemName || null,
     location: pendingFaultLocation(ticket) || null,
     ...attachmentSummary,
   };

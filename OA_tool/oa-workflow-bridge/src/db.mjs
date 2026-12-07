@@ -51,10 +51,12 @@ export const MYSQL_SCHEMA = Object.freeze([
     PRIMARY KEY (sender_code)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
   `CREATE TABLE IF NOT EXISTS oa_identity (
-    mapping_code CHAR(24)    NOT NULL,
-    oa_user_id   VARCHAR(18) NULL,
-    miss_code    VARCHAR(64) NULL,
-    expires_at   BIGINT      NOT NULL,
+    mapping_code   CHAR(24)    NOT NULL,
+    oa_user_id     VARCHAR(18) NULL,
+    miss_code      VARCHAR(64) NULL,
+    default_campus VARCHAR(16) NULL,
+    default_region VARCHAR(8)  NULL,
+    expires_at     BIGINT      NOT NULL,
     PRIMARY KEY (mapping_code)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 ]);

@@ -206,10 +206,17 @@ test("兜底不放过非法组合：传了系统名但类型不允许仍拒绝",
   );
 });
 
-test("systems.json 的类型白名单与原清单一致", async () => {
+test("systems.json 的类型白名单与 OA 602 规则一致", async () => {
   const loaded = (await loadSystems()).typeSystems;
-  assert.equal(loaded.get("权限申请").has("电脑/打印机/网络问题（越南）"), false);
+  assert.equal(loaded.get("权限申请").has("电脑/打印机/网络问题（越南）"), true);
+  assert.equal(loaded.get("IT需求").has("电脑/打印机/网络问题（智园）"), true);
+  assert.equal(loaded.get("IT需求").has("OA开发支持"), true);
+  assert.equal(loaded.get("IT需求").has("ERP开发支持"), true);
+  assert.equal(loaded.get("权限申请").has("OA开发支持"), false);
+  assert.equal(loaded.get("权限申请").has("ERP开发支持"), false);
+  assert.equal(loaded.get("权限申请").has("北森招聘系统"), false);
   assert.equal(loaded.get("IT需求").has("邮箱系统（国内）"), false);
+  assert.equal(loaded.get("IT需求").has("北森招聘系统"), false);
   assert.equal(loaded.get("运维支持").has("MES系统（越南B部）"), true);
   assert.equal(loaded.get("运维支持").has("邮箱系统（国内）"), true);
   assert.equal(loaded.get("运维支持").has("文件管理系统（国内）"), true);
@@ -554,4 +561,47 @@ test("地点可传字母 A–F，插件翻译成园区名", () => {
     location: "1",
     problemDescription: "电脑死机。",
   }, SYSTEMS), (error) => error.code === "INVALID_LOCATION");
+});
+
+test("系统名半角/全角括号归一化：文件管理系统(国内）匹配到标准名", async () => {
+  const loaded = await loadSystems();
+  const draft = normalizeDraft({
+    externalTicketId: "IT-20260805-120000-PRN1",
+    ticketType: "权限申请",
+    systemName: "文件管理系统(国内）",
+    problemDescription: "申请开通文件管理系统账号",
+  }, loaded);
+  assert.equal(draft.systemName, "文件管理系统（国内）");
+  assert.equal(draft.systemOptionId, 9);
+});
+
+test("地点兼容越南A-D部、宿迁别名与扩展 demandTypes", async () => {
+  const loaded = await loadSystems();
+  const vnDraft = normalizeDraft({
+    externalTicketId: "IT-20260805-120000-VN01",
+    ticketType: "运维支持",
+    systemName: "电脑/打印机/网络问题（越南）",
+    location: "越南二厂",
+    problemDescription: "越南二厂电脑无法开机",
+  }, loaded);
+  assert.equal(vnDraft.location, "越南B部");
+
+  const shDraft = normalizeDraft({
+    externalTicketId: "IT-20260805-120000-SH01",
+    ticketType: "运维支持",
+    systemName: "电脑/打印机/网络问题（泗洪）",
+    location: "宿迁",
+    problemDescription: "宿迁厂区打印机卡纸",
+  }, loaded);
+  assert.equal(shDraft.location, "泗洪");
+
+  const aiDraft = normalizeDraft({
+    externalTicketId: "IT-20260805-120000-AI01",
+    ticketType: "IT需求",
+    systemName: "其他",
+    demandType: "AI应用",
+    monthlyHours: 10,
+    problemDescription: "申请AI应用场景评估",
+  }, { ...loaded, demandTypes: { "流程新建": "0", "AI应用": "4" } });
+  assert.equal(aiDraft.demandTypeValue, "4");
 });

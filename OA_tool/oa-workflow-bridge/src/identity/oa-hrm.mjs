@@ -23,7 +23,7 @@ export class OaHrmClient {
     return new IdentityError(message, { code });
   }
 
-  async lookupUserIdByWorkcode(workcode) {
+  async lookupIdentityByWorkcode(workcode) {
     const jobNumber = String(workcode || "").trim();
     if (!jobNumber) {
       throw this.sanitizeError(IDENTITY_CODES.NOT_FOUND, "OA workcode is empty");
@@ -66,6 +66,16 @@ export class OaHrmClient {
     if (!/^\d{1,18}$/.test(oaUserId)) {
       throw this.sanitizeError(IDENTITY_CODES.LOOKUP_FAILED, "OA HR response did not include a numeric person id");
     }
-    return oaUserId;
+    const numId = (v) => (/^\d{1,18}$/.test(String(v ?? "").trim()) ? String(v).trim() : "");
+    return {
+      oaUserId,
+      locationId: numId(row.locationid ?? row.locationId),
+      departmentId: numId(row.departmentid ?? row.departmentId),
+    };
+  }
+
+  async lookupUserIdByWorkcode(workcode) {
+    const record = await this.lookupIdentityByWorkcode(workcode);
+    return record.oaUserId;
   }
 }

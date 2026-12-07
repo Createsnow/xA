@@ -596,7 +596,7 @@ test("同一人 /new 后旧图不串；查进度看到上一张，可在新对�
   assert.equal(person.pending.sameSession, false);
   assert.equal(person.pending.summary, "电脑死机");
   assert.equal(person.pending.problemDescription, undefined);
-  assert.match(person.replyZh, /^🔍 你有一张未提交的确认单（在另一个对话里建的）。\n\n💬 问题：电脑死机\n📍 地点：智园\n📎 附件：1份图片\n\n---\n\n\*\*请回复\*\*\n1\. 确认提交\n2\. 取消/);
+  assert.match(person.replyZh, /^🔍 你有一张未提交的确认单（在另一个对话里建的）。\n\n💬 问题：电脑死机\n📂 类型：运维支持\n🖥️ 系统：电脑\/打印机\/网络问题（智园）\n📍 地点：智园\n👤 处理人：郑鹏程\n📎 附件：1份图片\n\n---\n\n\*\*请回复\*\*\n1\. 确认提交\n2\. 取消/);
 
   const cancelled = parse(await factory(newCtx).execute("call-3", { action: "cancel", confirmationId: first.confirmationId }));
   assert.equal(cancelled.code, "CANCELLED");
@@ -638,7 +638,7 @@ test("新对话里发的图不补到上一张；在新对话确认上一张只�
   const submitted = parse(await factory(newCtx).execute("call-3", { action: "submit_confirmed", confirmationId: first.confirmationId }));
   assert.equal(submitted.code, "SUBMITTED");
   assert.equal(submitted.imageCount, 1);
-  assert.match(submitted.replyZh, /^✅ \*\*已提交到 OA\*\*\n\n💬 问题：电脑死机\n📍 地点：智园\n📎 附件：1份图片\n🎫 工单号：1500009\n👤 处理人：/);
+  assert.match(submitted.replyZh, /^✅ \*\*已提交到 OA\*\*\n\n💬 问题：电脑死机\n📂 类型：运维支持\n🖥️ 系统：电脑\/打印机\/网络问题（智园）\n📍 地点：智园\n📎 附件：1份图片\n🎫 工单号：1500009\n👤 处理人：/);
   const description = capturedPayload.mainData.find((field) => field.fieldName === "wtxqmskftp").fieldValue;
   assert.match(description, /alt="old-session.png"/);
   assert.doesNotMatch(description, /new-session\.png/);

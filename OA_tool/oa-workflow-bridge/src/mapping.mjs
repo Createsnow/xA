@@ -23,22 +23,70 @@ const TICKET_TYPES = Object.freeze({
   "IT需求": { value: "2", systemField: "szxtxq" },
 });
 
-const DEMAND_TYPES = Object.freeze({
+export const DEFAULT_DEMAND_TYPES = Object.freeze({
   "流程新建": "0",
   "流程优化": "1",
   "数据处理": "2",
   "集成对接": "3",
 });
 
-/** 员工选择的故障园区。不是 OA 人事 `bgdd`，也不是 `systemName` 里「国内 / 越南B部」这类系统后缀。 */
-export const FAULT_LOCATIONS = Object.freeze(["智园", "大磡", "深汕", "越南", "光明", "泗洪"]);
+/** 员工选择的故障园区。支持国内五园与越南（含分拆后的 A/B/C/D 部）。 */
+export const FAULT_LOCATIONS = Object.freeze([
+  "智园",
+  "大磡",
+  "深汕",
+  "越南",
+  "越南A部",
+  "越南B部",
+  "越南C部",
+  "越南D部",
+  "光明",
+  "泗洪",
+]);
 
 /** 问地点时员工回字母（A–F）：插件翻译成园区名。数字只留给确认 / 取消。 */
 const LOCATION_LETTERS = Object.freeze({ A: "智园", B: "大磡", C: "深汕", D: "越南", E: "光明", F: "泗洪" });
 
-function locationFromInput(value) {
+const LOCATION_ALIASES = Object.freeze({
+  "宿迁": "泗洪",
+  "越南一厂": "越南A部",
+  "越南1厂": "越南A部",
+  "一厂": "越南A部",
+  "1厂": "越南A部",
+  "VT1": "越南A部",
+  "越南二厂": "越南B部",
+  "越南2厂": "越南B部",
+  "二厂": "越南B部",
+  "2厂": "越南B部",
+  "VT2": "越南B部",
+  "越南三厂": "越南C部",
+  "越南3厂": "越南C部",
+  "三厂": "越南C部",
+  "3厂": "越南C部",
+  "VT3": "越南C部",
+  "越南四厂": "越南D部",
+  "越南4厂": "越南D部",
+  "四厂": "越南D部",
+  "4厂": "越南D部",
+  "VT4": "越南D部",
+});
+
+export function locationFromInput(value) {
   const text = String(value ?? "").trim();
-  return LOCATION_LETTERS[text.toUpperCase()] || text;
+  if (!text) return "";
+  const upper = text.toUpperCase();
+  if (LOCATION_LETTERS[upper]) return LOCATION_LETTERS[upper];
+  // 兼容「A、智园」「A. 智园」等回复
+  const letterPrefix = /^([A-F])[.、\s]+(.+)$/i.exec(text);
+  if (letterPrefix && LOCATION_LETTERS[letterPrefix[1].toUpperCase()]) {
+    const rest = letterPrefix[2].trim();
+    if (FAULT_LOCATIONS.includes(rest)) return rest;
+    if (LOCATION_ALIASES[rest] || LOCATION_ALIASES[rest.toUpperCase()]) {
+      return LOCATION_ALIASES[rest] || LOCATION_ALIASES[rest.toUpperCase()];
+    }
+    return LOCATION_LETTERS[letterPrefix[1].toUpperCase()];
+  }
+  return LOCATION_ALIASES[text] || LOCATION_ALIASES[upper] || text;
 }
 
 const SUMMARY_MAX = 20;
@@ -57,7 +105,9 @@ export function summarize(problemDescription) {
 }
 
 export function campusFromSystemName(systemName) {
-  const match = String(systemName ?? "").trim().match(/（([^）]+)）\s*$/);
+  const normalized = String(systemName ?? "").trim().replace(/\(/g, "（").replace(/\)/g, "）");
+  if (!normalized.startsWith("电脑/打印机/网络问题")) return "";
+  const match = normalized.match(/（([^）]+)）\s*$/);
   const campus = match?.[1] || "";
   return FAULT_LOCATIONS.includes(campus) ? campus : "";
 }
@@ -71,10 +121,16 @@ export function normalizeFaultLocation({ location, systemName } = {}) {
   const fromName = campusFromSystemName(systemName);
   if (explicit) {
     if (!FAULT_LOCATIONS.includes(explicit)) {
-      fail("INVALID_LOCATION", "location must be A–F or one of 智园 / 大磡 / 深汕 / 越南 / 光明 / 泗洪");
+      fail("INVALID_LOCATION", "location must be A–F or one of 智园 / 大磡 / 深汕 / 越南(含A-D部) / 光明 / 泗洪");
     }
-    if (fromName && fromName !== explicit) {
+    // 越南 A/B/C/D 部与旧选项「越南」平滑兼容，其余园区必须严格一致
+    const vietnamCompatible = (fromName === "越南" && explicit.startsWith("越南"))
+      || (explicit === "越南" && fromName.startsWith("越南"));
+    if (fromName && fromName !== explicit && !vietnamCompatible) {
       fail("LOCATION_MISMATCH", "location does not match systemName");
+    }
+    if (fromName && vietnamCompatible) {
+      return explicit.length >= fromName.length ? explicit : fromName;
     }
     return explicit;
   }
@@ -174,23 +230,41 @@ export function allocateExternalTicketId(ctx = {}, now = Date.now()) {
 export const FALLBACK_TICKET_TYPE = "运维支持";
 export const FALLBACK_SYSTEM_NAME = "其他";
 
-export function normalizeDraft(raw, { options, typeSystems, handlers, names }) {
+function lookupCanonicalOption(rawName, options) {
+  const trimmed = String(rawName ?? "").trim();
+  if (!trimmed) return FALLBACK_SYSTEM_NAME;
+  if (options?.has(trimmed)) return trimmed;
+  const fullWidth = trimmed.replace(/\(/g, "（").replace(/\)/g, "）");
+  if (options?.has(fullWidth)) return fullWidth;
+  if (options) {
+    for (const key of options.keys()) {
+      if (key.replace(/\(/g, "（").replace(/\)/g, "）") === fullWidth) return key;
+    }
+  }
+  return trimmed;
+}
+
+export function normalizeDraft(raw, { options, typeSystems, handlers, names, demandTypes = DEFAULT_DEMAND_TYPES }) {
   const ticketType = String(raw?.ticketType ?? "").trim() || FALLBACK_TICKET_TYPE;
   const typeConfig = TICKET_TYPES[ticketType];
   if (!typeConfig) fail("INVALID_TICKET_TYPE", "Unsupported ticket type");
-  const systemName = String(raw?.systemName ?? "").trim() || FALLBACK_SYSTEM_NAME;
+  const systemName = lookupCanonicalOption(raw?.systemName, options);
   if (systemName.length > 80) fail("DRAFT_INVALID", "systemName must be <= 80 characters");
   if (!typeSystems.get(ticketType)?.has(systemName)) {
     fail("SYSTEM_NOT_ALLOWED", "System name is not allowed for this ticket type");
   }
   const systemOptionId = options.get(systemName);
   if (!systemOptionId) fail("SYSTEM_UNMAPPED", "System name is not mapped to an OA option ID");
+  const locationSource = ["explicit", "text", "profile"].includes(String(raw?.locationSource || ""))
+    ? String(raw.locationSource)
+    : "";
   const normalized = {
     externalTicketId: validateExternalTicketId(raw?.externalTicketId),
     ticketType,
     ticketTypeValue: typeConfig.value,
     systemName,
     location: normalizeFaultLocation({ location: raw?.location, systemName }),
+    locationSource,
     systemField: typeConfig.systemField,
     systemOptionId,
     problemDescription: requireText(raw?.problemDescription, "problemDescription", 6000),
@@ -205,8 +279,9 @@ export function normalizeDraft(raw, { options, typeSystems, handlers, names }) {
   };
   normalized.summary = summarize(normalized.problemDescription);
   if (ticketType === "IT需求") {
-    normalized.demandType = requireText(raw?.demandType, "demandType", 16);
-    normalized.demandTypeValue = DEMAND_TYPES[normalized.demandType];
+    const allowedDemands = demandTypes && typeof demandTypes === "object" ? demandTypes : DEFAULT_DEMAND_TYPES;
+    normalized.demandType = requireText(raw?.demandType, "demandType", 48);
+    normalized.demandTypeValue = allowedDemands[normalized.demandType];
     if (normalized.demandTypeValue === undefined) fail("INVALID_DEMAND_TYPE", "Unsupported demand type");
     const hours = Number(raw?.monthlyHours);
     if (!Number.isFinite(hours) || hours < 0 || hours > 100000) fail("INVALID_MONTHLY_HOURS", "monthlyHours must be a non-negative number");
