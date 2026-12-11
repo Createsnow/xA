@@ -389,3 +389,88 @@ test("端到端 prepare：IT 需求确认卡展示需求类型与月节约工时
   assert.match(submitted.replyZh, /🏷️ 需求类型：ERP流程新建\/优化/);
   assert.match(submitted.replyZh, /⏱️ 月节约工时：6 小时/);
 });
+
+test("按大区过滤地点追问：国内员工 MES/桌面追问不抛出越南选项，正文显式跨区仍可覆盖", async () => {
+  const [systems, taxonomy] = await Promise.all([loadSystems(), loadTaxonomy()]);
+
+  // 1. 国内智园画像报 MES（无厂区）→ 只列国内大磡/深汕，不出现越南
+  const domesticMes = classifyDraft(
+    { problemDescription: "MES报工失败，麻烦看下" },
+    { systems, taxonomy, userProfile: { defaultCampus: "智园", defaultRegion: "国内" } },
+  );
+  assert.equal(domesticMes.clarification?.code, "NEED_LOCATION");
+  assert.match(domesticMes.clarification.question, /国内哪个厂区的 MES/);
+  assert.deepEqual(domesticMes.clarification.options, ["- MES系统（大磡）", "- MES系统（深汕）"]);
+
+  // 2. 国内员工正文明确提到越南 MES → 覆盖为越南大区，只列越南B部/C部（按 OA 真实选项）
+  const domesticAsksVnMes = classifyDraft(
+    { problemDescription: "越南MES报工失败，请排查" },
+    { systems, taxonomy, userProfile: { defaultCampus: "智园", defaultRegion: "国内" } },
+  );
+  assert.equal(domesticAsksVnMes.clarification?.code, "NEED_LOCATION");
+  assert.match(domesticAsksVnMes.clarification.question, /越南哪个部的 MES/);
+  assert.deepEqual(domesticAsksVnMes.clarification.options, ["- MES系统（越南B部）", "- MES系统（越南C部）"]);
+
+  // 3. 国内员工显式指定越南B部 → 直接落地 MES系统（越南B部）
+  const domesticExplicitVnB = classifyDraft(
+    { problemDescription: "越南B部MES报工失败" },
+    { systems, taxonomy, userProfile: { defaultCampus: "智园", defaultRegion: "国内" } },
+  );
+  assert.equal(domesticExplicitVnB.clarification, null);
+  assert.equal(domesticExplicitVnB.draft.systemName, "MES系统（越南B部）");
+
+  // 4. 越南A部（无 MES 选项）员工报 MES → 只列越南B部/C部，不出现国内
+  const vnAMes = classifyDraft(
+    { problemDescription: "MES报工失败" },
+    { systems, taxonomy, userProfile: { defaultCampus: "越南A部", defaultRegion: "越南" } },
+  );
+  assert.equal(vnAMes.clarification?.code, "NEED_LOCATION");
+  assert.deepEqual(vnAMes.clarification.options, ["- MES系统（越南B部）", "- MES系统（越南C部）"]);
+
+  // 5. 无画像且正文无地点报 MES → 展示全部 4 个 OA 真实 MES 厂区
+  const unknownRegionMes = classifyDraft(
+    { problemDescription: "MES报工失败" },
+    { systems, taxonomy, userProfile: null },
+  );
+  assert.equal(unknownRegionMes.clarification?.code, "NEED_LOCATION");
+  assert.deepEqual(unknownRegionMes.clarification.options, [
+    "- MES系统（大磡）",
+    "- MES系统（深汕）",
+    "- MES系统（越南B部）",
+    "- MES系统（越南C部）",
+  ]);
+
+  // 6. 桌面/网络：已知国内大区但未定具体园区（或越南画像替国内提单）→ 只列国内五园，不被越南画像劫持
+  const domesticDesktopOnly = classifyDraft(
+    { problemDescription: "国内办公室电脑蓝屏开不了机" },
+    { systems, taxonomy, userProfile: { defaultCampus: "越南B部", defaultRegion: "越南" } },
+  );
+  assert.equal(domesticDesktopOnly.clarification?.code, "NEED_LOCATION");
+  assert.match(domesticDesktopOnly.clarification.question, /国内哪个园区/);
+  assert.deepEqual(domesticDesktopOnly.clarification.options, ["- 智园", "- 大磡", "- 深汕", "- 光明", "- 泗洪"]);
+
+  // 7. 桌面/网络：国内画像写越南语 → 不被国内默认园区劫持，追问越南 A-D 部
+  const domesticWritesVn = classifyDraft(
+    { problemDescription: "Máy tính bị treo không mở được file" },
+    { systems, taxonomy, userProfile: { defaultCampus: "大磡", defaultRegion: "国内" } },
+  );
+  assert.equal(domesticWritesVn.clarification?.code, "NEED_LOCATION");
+  assert.match(domesticWritesVn.clarification.question, /越南哪个部/);
+  assert.ok(domesticWritesVn.clarification.options.every((opt) => opt.includes("越南")));
+
+  // 8. 仅提「看板 / 生产助理 / 培训」未提 MES → 走默认运维支持兜底，不强弹 MES 厂区追问；显式纠偏改 MES 仍生效且只列国内
+  const kanbanFallback = classifyDraft(
+    { problemDescription: "培训LCA生产助理将员工数据上传至看板" },
+    { systems, taxonomy, userProfile: { defaultCampus: "智园", defaultRegion: "国内" } },
+  );
+  assert.equal(kanbanFallback.clarification, null);
+  assert.equal(kanbanFallback.draft.ticketType, "运维支持");
+  assert.equal(kanbanFallback.meta.systemSource, "fallback");
+
+  const explicitFixToMes = classifyDraft(
+    { problemDescription: "培训LCA生产助理将员工数据上传至看板", systemName: "MES系统" },
+    { systems, taxonomy, userProfile: { defaultCampus: "智园", defaultRegion: "国内" } },
+  );
+  assert.equal(explicitFixToMes.clarification?.code, "NEED_LOCATION");
+  assert.deepEqual(explicitFixToMes.clarification.options, ["- MES系统（大磡）", "- MES系统（深汕）"]);
+});

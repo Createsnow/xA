@@ -234,11 +234,18 @@ export function inferSystemFamily(text, compiled) {
   return { family: "", candidates: [...hits], source: "ambiguous" };
 }
 
+const DOMESTIC_DESKTOP_LABELS = ["智园", "大磡", "深汕", "光明", "泗洪"];
+
 const VIETNAM_DESKTOP_SITES = [
   ["电脑/打印机/网络问题（越南A部）", "越南A部（一厂）"],
   ["电脑/打印机/网络问题（越南B部）", "越南B部（二厂）"],
   ["电脑/打印机/网络问题（越南C部）", "越南C部（三厂）"],
   ["电脑/打印机/网络问题（越南D部）", "越南D部（四厂）"],
+];
+
+const DOMESTIC_MES_SITES = [
+  "MES系统（大磡）",
+  "MES系统（深汕）",
 ];
 
 function vietnamDesktopOptions(systems) {
@@ -247,13 +254,19 @@ function vietnamDesktopOptions(systems) {
     .map(([, label]) => `- ${label}`);
 }
 
-function desktopLocationPrompt(systems) {
+function desktopLocationPrompt(systems, region = "") {
+  if (region === "国内") {
+    return {
+      question: "请问故障在国内哪个园区？直接回复园区名即可：",
+      options: DOMESTIC_DESKTOP_LABELS.map((label) => `- ${label}`),
+    };
+  }
   const vnOpts = vietnamDesktopOptions(systems);
   if (vnOpts.length > 0) {
     return {
       question: "请问故障在哪个园区或厂区？直接回复园区名即可：",
       options: [
-        "- 国内：智园 / 大磡 / 深汕 / 光明 / 泗洪",
+        `- 国内：${DOMESTIC_DESKTOP_LABELS.join(" / ")}`,
         `- 越南：${vnOpts.map((line) => line.replace(/^-\s*/, "")).join(" / ")}`,
       ],
     };
@@ -264,11 +277,22 @@ function desktopLocationPrompt(systems) {
   };
 }
 
-function mesSiteOptions(region) {
+function vietnamMesSites(systems) {
+  const sites = [];
+  if (systems?.options?.has("MES系统（越南A部）")) sites.push("MES系统（越南A部）");
+  sites.push("MES系统（越南B部）", "MES系统（越南C部）");
+  if (systems?.options?.has("MES系统（越南D部）")) sites.push("MES系统（越南D部）");
+  return sites;
+}
+
+function mesSiteOptions(region, systems) {
   if (region === "越南") {
-    return ["- MES系统（越南B部）", "- MES系统（越南C部）"];
+    return vietnamMesSites(systems).map((name) => `- ${name}`);
   }
-  return ["- MES系统（大磡）", "- MES系统（深汕）", "- MES系统（越南B部）", "- MES系统（越南C部）"];
+  if (region === "国内") {
+    return DOMESTIC_MES_SITES.map((name) => `- ${name}`);
+  }
+  return [...DOMESTIC_MES_SITES, ...vietnamMesSites(systems)].map((name) => `- ${name}`);
 }
 
 /**
@@ -279,13 +303,15 @@ function resolveLocatedFamily({ family, explicitLocation, textLoc, userProfile, 
   const profileCampus = sanitizeCampus(userProfile?.defaultCampus);
   const profileRegion = sanitizeRegion(userProfile?.defaultRegion) || regionOfCampus(profileCampus, campusMap);
 
-  const chosenCampus = explicitLocation || textLoc.campus || profileCampus;
-  const chosenRegion = (explicitLocation ? regionOfCampus(explicitLocation, campusMap) : "")
-    || textLoc.region
-    || profileRegion;
+  const explicitRegion = explicitLocation ? regionOfCampus(explicitLocation, campusMap) : "";
+  const chosenRegion = explicitRegion || textLoc.region || profileRegion;
+  const profileCampusMatchesRegion = !profileCampus
+    || !chosenRegion
+    || (profileRegion || regionOfCampus(profileCampus, campusMap)) === chosenRegion;
+  const chosenCampus = explicitLocation || textLoc.campus || (profileCampusMatchesRegion ? profileCampus : "");
   const locationSource = explicitLocation
     ? "explicit"
-    : (textLoc.campus ? "text" : (profileCampus ? "profile" : ""));
+    : ((textLoc.campus || textLoc.region) ? "text" : ((chosenCampus || profileRegion) ? "profile" : ""));
 
   if (family === "电脑/打印机/网络问题") {
     const vnOpts = vietnamDesktopOptions(systems);
@@ -323,7 +349,7 @@ function resolveLocatedFamily({ family, explicitLocation, textLoc, userProfile, 
         };
       }
     }
-    const prompt = desktopLocationPrompt(systems);
+    const prompt = desktopLocationPrompt(systems, chosenRegion);
     return {
       clarification: {
         code: "NEED_LOCATION",
@@ -357,11 +383,16 @@ function resolveLocatedFamily({ family, explicitLocation, textLoc, userProfile, 
         return { systemName: candidate, location: "", locationSource };
       }
     }
+    const question = chosenRegion === "越南"
+      ? "请问是越南哪个部的 MES？直接回复厂区即可："
+      : (chosenRegion === "国内"
+        ? "请问是国内哪个厂区的 MES？直接回复厂区即可："
+        : "请问是哪个厂区的 MES？直接回复厂区即可：");
     return {
       clarification: {
         code: "NEED_LOCATION",
-        question: chosenRegion === "越南" ? "请问是越南哪个部的 MES？直接回复厂区即可：" : "请问是哪个厂区的 MES？直接回复厂区即可：",
-        options: mesSiteOptions(chosenRegion),
+        question,
+        options: mesSiteOptions(chosenRegion, systems),
       },
     };
   }
