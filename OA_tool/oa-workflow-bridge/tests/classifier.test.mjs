@@ -141,11 +141,23 @@ test("系统边界消歧 4：单据编号前缀高置信度命中 ERP / OA，邮
   assert.equal(mailAndFile.draft.systemName, "邮箱系统（国内）");
 });
 
-test("越南语与错别字容错：越语自动判越南大区，宿迁自动映射泗洪", async () => {
+test("越南语与错别字容错：越语自动判越南大区，带画像直接落分部，宿迁自动映射泗洪", async () => {
   const [systems, taxonomy] = await Promise.all([loadSystems(), loadTaxonomy()]);
-  const vnPc = classifyDraft({ problemDescription: "Máy tính bị treo không mở được file" }, { systems, taxonomy });
-  assert.equal(vnPc.draft.systemName, "电脑/打印机/网络问题（越南）");
-  assert.equal(vnPc.draft.location, "越南");
+  const vnPcNoCampus = classifyDraft({ problemDescription: "Máy tính bị treo không mở được file" }, { systems, taxonomy });
+  assert.equal(vnPcNoCampus.clarification?.code, "NEED_LOCATION");
+  assert.match(vnPcNoCampus.clarification.question, /越南哪个部/);
+  assert.ok(vnPcNoCampus.clarification.options.some((opt) => opt.includes("越南A部")));
+  assert.ok(vnPcNoCampus.clarification.options.some((opt) => opt.includes("越南B部")));
+  assert.ok(vnPcNoCampus.clarification.options.some((opt) => opt.includes("越南C部")));
+  assert.ok(vnPcNoCampus.clarification.options.some((opt) => opt.includes("越南D部")));
+
+  const vnPcWithProfile = classifyDraft(
+    { problemDescription: "Máy tính bị treo không mở được file" },
+    { systems, taxonomy, userProfile: { defaultCampus: "越南B部", defaultRegion: "越南" } },
+  );
+  assert.equal(vnPcWithProfile.clarification, null);
+  assert.equal(vnPcWithProfile.draft.systemName, "电脑/打印机/网络问题（越南B部）");
+  assert.equal(vnPcWithProfile.draft.location, "越南B部");
 
   const suqian = classifyDraft({ problemDescription: "宿迁厂区点脑开机司机，打不了印" }, { systems, taxonomy });
   assert.equal(suqian.draft.systemName, "电脑/打印机/网络问题（泗洪）");
@@ -199,30 +211,71 @@ test("确认卡一句纠偏：模型显式传入精确系统时尊重模型选�
   assert.equal(corrected.draft.systemName, "OA系统");
 });
 
-test("越南分部与半角括号兼容：未分拆时平滑回退到越南，分拆后直接命中具体部别", async () => {
-  const systems = await loadSystems();
+test("越南分部、半角括号、workbuddy 与 AI 场景评估兼容：分拆后直接命中 A/B/C/D 部，未分拆 mock 仍平滑回退", async () => {
+  const [systems, taxonomy] = await Promise.all([loadSystems(), loadTaxonomy()]);
   assert.equal(normalizeSystemPunctuation("文件管理系统(国内）"), "文件管理系统（国内）");
   assert.equal(resolveCanonicalSystemName("文件管理系统(国内）", systems), "文件管理系统（国内）");
-  assert.equal(resolveCanonicalSystemName("电脑/打印机/网络问题（越南B部）", systems), "电脑/打印机/网络问题（越南）");
 
-  const splitSystems = {
-    options: new Map([...systems.options, ["电脑/打印机/网络问题（越南B部）", 99]]),
-    handlers: new Map([...systems.handlers, ["电脑/打印机/网络问题（越南B部）", "8254"]]),
-    names: new Map([...systems.names, ["电脑/打印机/网络问题（越南B部）", "吴宇文"]]),
-    typeSystems: new Map([
-      ["运维支持", new Set([...systems.typeSystems.get("运维支持"), "电脑/打印机/网络问题（越南B部）"])],
-      ["权限申请", new Set([...systems.typeSystems.get("权限申请"), "电脑/打印机/网络问题（越南B部）"])],
-      ["IT需求", new Set([...systems.typeSystems.get("IT需求"), "电脑/打印机/网络问题（越南B部）"])],
-    ]),
+  const legacySystems = {
+    options: new Map([["电脑/打印机/网络问题（越南）", 13]]),
   };
-  const taxonomy = await loadTaxonomy();
-  const splitHit = classifyDraft({ problemDescription: "越南二厂电脑无法开机" }, { systems: splitSystems, taxonomy });
-  assert.equal(splitHit.draft.systemName, "电脑/打印机/网络问题（越南B部）");
-  assert.equal(splitHit.draft.location, "越南B部");
+  assert.equal(resolveCanonicalSystemName("电脑/打印机/网络问题（越南B部）", legacySystems), "电脑/打印机/网络问题（越南）");
 
-  const splitGeneric = classifyDraft({ problemDescription: "越南电脑无法开机" }, { systems: splitSystems, taxonomy });
+  const vnA = classifyDraft({ problemDescription: "越南一厂电脑无法开机" }, { systems, taxonomy });
+  assert.equal(vnA.draft.systemName, "电脑/打印机/网络问题（越南A部）");
+  assert.equal(vnA.draft.location, "越南A部");
+
+  const vnB = classifyDraft({ problemDescription: "越南二厂电脑无法开机" }, { systems, taxonomy });
+  assert.equal(vnB.draft.systemName, "电脑/打印机/网络问题（越南B部）");
+  assert.equal(vnB.draft.location, "越南B部");
+
+  const vnC = classifyDraft({ problemDescription: "越南三厂打印机卡纸" }, { systems, taxonomy });
+  assert.equal(vnC.draft.systemName, "电脑/打印机/网络问题（越南C部）");
+  assert.equal(vnC.draft.location, "越南C部");
+
+  const vnD = classifyDraft({ problemDescription: "越南四厂电脑蓝屏" }, { systems, taxonomy });
+  assert.equal(vnD.draft.systemName, "电脑/打印机/网络问题（越南D部）");
+  assert.equal(vnD.draft.location, "越南D部");
+
+  const splitGeneric = classifyDraft({ problemDescription: "越南电脑无法开机" }, { systems, taxonomy });
   assert.equal(splitGeneric.clarification?.code, "NEED_LOCATION");
   assert.ok(splitGeneric.clarification.options.some((opt) => opt.includes("越南B部")));
+  assert.ok(splitGeneric.clarification.options.some((opt) => opt.includes("越南D部")));
+
+  // 模型偶发传入已拆分的旧系统名时，能结合地点或追问平滑处理而非报错
+  const legacyModelInput = classifyDraft(
+    { systemName: "电脑/打印机/网络问题（越南）", location: "越南三厂", problemDescription: "电脑蓝屏" },
+    { systems, taxonomy },
+  );
+  assert.equal(legacyModelInput.clarification, null);
+  assert.equal(legacyModelInput.draft.systemName, "电脑/打印机/网络问题（越南C部）");
+  assert.equal(legacyModelInput.draft.location, "越南C部");
+
+  // workbuddy账号开通（ID 25，周晓慧）与客户端安装/邮箱验证码消歧
+  const wbOpen = classifyDraft({ problemDescription: "申请开通workbuddy账号" }, { systems, taxonomy });
+  assert.equal(wbOpen.draft.ticketType, "权限申请");
+  assert.equal(wbOpen.draft.systemName, "workbuddy账号开通");
+
+  const wbInstall = classifyDraft({ problemDescription: "智园电脑workbuddy客户端打不开需要重装" }, { systems, taxonomy });
+  assert.equal(wbInstall.draft.systemName, "电脑/打印机/网络问题（智园）");
+
+  const wbCaptcha = classifyDraft({ problemDescription: "国内workbuddy登录收不到邮箱验证码" }, { systems, taxonomy });
+  assert.equal(wbCaptcha.draft.systemName, "邮箱系统（国内）");
+
+  // AI应用场景评估（ID 29，邓白石、白克勤、李金进1）与简称归一化
+  const aiEval = classifyDraft(
+    { problemDescription: "申请AI应用场景评估，提供月业务使用量与ROI分析", demandType: "H", monthlyHours: 20 },
+    { systems, taxonomy },
+  );
+  assert.equal(aiEval.clarification, null);
+  assert.equal(aiEval.draft.ticketType, "IT需求");
+  assert.equal(aiEval.draft.systemName, "AI应用场景评估(需要提供业务使用量、ROI分析等数据)");
+
+  const aiShort = classifyDraft(
+    { ticketType: "IT需求", systemName: "AI应用场景评估", demandType: "H", monthlyHours: 10, problemDescription: "评估AI场景" },
+    { systems, taxonomy },
+  );
+  assert.equal(aiShort.draft.systemName, "AI应用场景评估(需要提供业务使用量、ROI分析等数据)");
 });
 
 test("端到端 prepare：HRM 默认园区自动补全在确认卡标注「默认，不对请直接回复园区名」", async (t) => {

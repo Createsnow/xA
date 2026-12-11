@@ -231,7 +231,11 @@ test("兜底不放过非法组合：传了系统名但类型不允许仍拒绝",
 
 test("systems.json 的类型白名单与 OA 602 规则一致", async () => {
   const loaded = (await loadSystems()).typeSystems;
-  assert.equal(loaded.get("权限申请").has("电脑/打印机/网络问题（越南）"), true);
+  assert.equal(loaded.get("权限申请").has("电脑/打印机/网络问题（越南A部）"), true);
+  assert.equal(loaded.get("权限申请").has("电脑/打印机/网络问题（越南B部）"), true);
+  assert.equal(loaded.get("权限申请").has("电脑/打印机/网络问题（越南C部）"), true);
+  assert.equal(loaded.get("权限申请").has("电脑/打印机/网络问题（越南D部）"), true);
+  assert.equal(loaded.get("权限申请").has("电脑/打印机/网络问题（越南）"), false);
   assert.equal(loaded.get("IT需求").has("电脑/打印机/网络问题（智园）"), true);
   assert.equal(loaded.get("IT需求").has("OA开发支持"), true);
   assert.equal(loaded.get("IT需求").has("ERP开发支持"), true);
@@ -240,6 +244,12 @@ test("systems.json 的类型白名单与 OA 602 规则一致", async () => {
   assert.equal(loaded.get("权限申请").has("北森招聘系统"), false);
   assert.equal(loaded.get("IT需求").has("邮箱系统（国内）"), false);
   assert.equal(loaded.get("IT需求").has("北森招聘系统"), false);
+  assert.equal(loaded.get("运维支持").has("workbuddy账号开通"), true);
+  assert.equal(loaded.get("权限申请").has("workbuddy账号开通"), true);
+  assert.equal(loaded.get("IT需求").has("workbuddy账号开通"), false);
+  assert.equal(loaded.get("运维支持").has("AI应用场景评估(需要提供业务使用量、ROI分析等数据)"), true);
+  assert.equal(loaded.get("权限申请").has("AI应用场景评估(需要提供业务使用量、ROI分析等数据)"), false);
+  assert.equal(loaded.get("IT需求").has("AI应用场景评估(需要提供业务使用量、ROI分析等数据)"), true);
   assert.equal(loaded.get("运维支持").has("MES系统（越南B部）"), true);
   assert.equal(loaded.get("运维支持").has("邮箱系统（国内）"), true);
   assert.equal(loaded.get("运维支持").has("文件管理系统（国内）"), true);
@@ -255,20 +265,42 @@ test("systems.json 的类型白名单与 OA 602 规则一致", async () => {
   assert.equal(loaded.get("IT需求").has("法大大电子签平台"), true);
 });
 
-test("systems.json 选项 ID 与处理人对齐 OA 调用步骤 v3.0 系统名", async () => {
+test("systems.json 选项 ID 与处理人对齐 OA 602 全量 27 项清单", async () => {
   const { options, handlers: loadedHandlers } = await loadSystems();
+  assert.equal(options.size, 27);
   assert.equal(options.get("邮箱系统（国内）"), 5);
+  assert.equal(options.get("MES系统（大磡）"), 6);
   assert.equal(options.get("MES系统（越南B部）"), 8);
   assert.equal(options.get("文件管理系统（国内）"), 9);
+  assert.equal(options.get("电脑/打印机/网络问题（深汕）"), 12);
+  assert.equal(options.get("电脑/打印机/网络问题（越南A部）"), 13);
+  assert.equal(options.get("电脑/打印机/网络问题（光明）"), 14);
+  assert.equal(options.get("电脑/打印机/网络问题（泗洪）"), 15);
   assert.equal(options.get("MES系统（越南C部）"), 23);
   assert.equal(options.get("法大大电子签平台"), 24);
+  assert.equal(options.get("workbuddy账号开通"), 25);
+  assert.equal(options.get("电脑/打印机/网络问题（越南B部）"), 26);
+  assert.equal(options.get("电脑/打印机/网络问题（越南C部）"), 27);
+  assert.equal(options.get("电脑/打印机/网络问题（越南D部）"), 28);
+  assert.equal(options.get("AI应用场景评估(需要提供业务使用量、ROI分析等数据)"), 29);
   assert.equal(options.has("邮箱系统"), false);
   assert.equal(options.has("MES系统（越南）"), false);
   assert.equal(options.has("文件管理系统"), false);
+  assert.equal(options.has("电脑/打印机/网络问题（越南）"), false);
   assert.equal([...options.values()].includes(22), false);
+  assert.equal(loadedHandlers.get("MES系统（大磡）"), "20445,2893");
   assert.equal(loadedHandlers.get("MES系统（越南B部）"), "18196,10251");
   assert.equal(loadedHandlers.get("MES系统（越南C部）"), "18196,27697,27507,27338,9777");
+  assert.equal(loadedHandlers.get("电脑/打印机/网络问题（深汕）"), "4062,8049");
+  assert.equal(loadedHandlers.get("电脑/打印机/网络问题（越南A部）"), "6161,8254");
+  assert.equal(loadedHandlers.get("电脑/打印机/网络问题（越南B部）"), "6161,8254");
+  assert.equal(loadedHandlers.get("电脑/打印机/网络问题（越南C部）"), "8232,8254");
+  assert.equal(loadedHandlers.get("电脑/打印机/网络问题（越南D部）"), "8254");
+  assert.equal(loadedHandlers.get("电脑/打印机/网络问题（光明）"), "5957,510100");
+  assert.equal(loadedHandlers.get("电脑/打印机/网络问题（泗洪）"), "59437");
   assert.equal(loadedHandlers.get("法大大电子签平台"), "9673");
+  assert.equal(loadedHandlers.get("workbuddy账号开通"), "8134");
+  assert.equal(loadedHandlers.get("AI应用场景评估(需要提供业务使用量、ROI分析等数据)"), "58671,54462,57999");
   for (const name of options.keys()) {
     assert.match(loadedHandlers.get(name) || "", /^[1-9]\d{0,17}(,[1-9]\d{0,17})*$/);
   }
@@ -603,11 +635,13 @@ test("地点兼容越南A-D部、宿迁别名与扩展 demandTypes", async () =>
   const vnDraft = normalizeDraft({
     externalTicketId: "IT-20260805-120000-VN01",
     ticketType: "运维支持",
-    systemName: "电脑/打印机/网络问题（越南）",
+    systemName: "电脑/打印机/网络问题（越南B部）",
     location: "越南二厂",
     problemDescription: "越南二厂电脑无法开机",
   }, loaded);
   assert.equal(vnDraft.location, "越南B部");
+  assert.equal(vnDraft.systemOptionId, 26);
+  assert.equal(vnDraft.handlerIds, "6161,8254");
 
   const shDraft = normalizeDraft({
     externalTicketId: "IT-20260805-120000-SH01",

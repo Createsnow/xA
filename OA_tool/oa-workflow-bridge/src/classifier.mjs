@@ -234,15 +234,27 @@ export function inferSystemFamily(text, compiled) {
   return { family: "", candidates: [...hits], source: "ambiguous" };
 }
 
+const VIETNAM_DESKTOP_SITES = [
+  ["电脑/打印机/网络问题（越南A部）", "越南A部（一厂）"],
+  ["电脑/打印机/网络问题（越南B部）", "越南B部（二厂）"],
+  ["电脑/打印机/网络问题（越南C部）", "越南C部（三厂）"],
+  ["电脑/打印机/网络问题（越南D部）", "越南D部（四厂）"],
+];
+
+function vietnamDesktopOptions(systems) {
+  return VIETNAM_DESKTOP_SITES
+    .filter(([systemName]) => systems?.options?.has(systemName))
+    .map(([, label]) => `- ${label}`);
+}
+
 function desktopLocationPrompt(systems) {
-  const hasSplitVietnam = systems?.options?.has("电脑/打印机/网络问题（越南B部）")
-    || systems?.options?.has("电脑/打印机/网络问题（越南C部）");
-  if (hasSplitVietnam) {
+  const vnOpts = vietnamDesktopOptions(systems);
+  if (vnOpts.length > 0) {
     return {
       question: "请问故障在哪个园区或厂区？直接回复园区名即可：",
       options: [
         "- 国内：智园 / 大磡 / 深汕 / 光明 / 泗洪",
-        "- 越南：越南A部（一厂）/ 越南B部（二厂）/ 越南C部（三厂）/ 越南D部（四厂）",
+        `- 越南：${vnOpts.map((line) => line.replace(/^-\s*/, "")).join(" / ")}`,
       ],
     };
   }
@@ -250,13 +262,6 @@ function desktopLocationPrompt(systems) {
     question: "请问故障在哪个园区？回字母即可：",
     options: ["A. 智园", "B. 大磡", "C. 深汕", "D. 越南", "E. 光明", "F. 泗洪"],
   };
-}
-
-function vietnamDesktopOptions(systems) {
-  if (systems?.options?.has("电脑/打印机/网络问题（越南B部）") || systems?.options?.has("电脑/打印机/网络问题（越南C部）")) {
-    return ["- 越南A部（一厂）", "- 越南B部（二厂）", "- 越南C部（三厂）", "- 越南D部（四厂）"];
-  }
-  return [];
 }
 
 function mesSiteOptions(region) {
@@ -283,15 +288,15 @@ function resolveLocatedFamily({ family, explicitLocation, textLoc, userProfile, 
     : (textLoc.campus ? "text" : (profileCampus ? "profile" : ""));
 
   if (family === "电脑/打印机/网络问题") {
-    const hasSplitVietnam = systems?.options?.has("电脑/打印机/网络问题（越南B部）")
-      || systems?.options?.has("电脑/打印机/网络问题（越南C部）");
+    const vnOpts = vietnamDesktopOptions(systems);
+    const hasSplitVietnam = vnOpts.length > 0;
     if (chosenCampus) {
       if (chosenCampus === "越南" && hasSplitVietnam) {
         return {
           clarification: {
             code: "NEED_LOCATION",
             question: "请问故障在越南哪个部/厂区？直接回复部别即可：",
-            options: vietnamDesktopOptions(systems),
+            options: vnOpts,
           },
         };
       }
@@ -300,12 +305,23 @@ function resolveLocatedFamily({ family, explicitLocation, textLoc, userProfile, 
         return { systemName: candidate, location: chosenCampus, locationSource };
       }
     }
-    if (chosenRegion === "越南" && !hasSplitVietnam && systems?.options?.has("电脑/打印机/网络问题（越南）")) {
-      return {
-        systemName: "电脑/打印机/网络问题（越南）",
-        location: "越南",
-        locationSource: textLoc.region ? "text" : (profileRegion ? "profile" : ""),
-      };
+    if (chosenRegion === "越南") {
+      if (!hasSplitVietnam && systems?.options?.has("电脑/打印机/网络问题（越南）")) {
+        return {
+          systemName: "电脑/打印机/网络问题（越南）",
+          location: "越南",
+          locationSource: textLoc.region ? "text" : (profileRegion ? "profile" : ""),
+        };
+      }
+      if (hasSplitVietnam) {
+        return {
+          clarification: {
+            code: "NEED_LOCATION",
+            question: "请问故障在越南哪个部/厂区？直接回复部别即可：",
+            options: vnOpts,
+          },
+        };
+      }
     }
     const prompt = desktopLocationPrompt(systems);
     return {
@@ -441,12 +457,15 @@ export function classifyDraft(rawDraft = {}, { systems, taxonomy, demandTypes = 
     };
   }
 
-  // 2b. 模型传了带地点系统的大类名（如 "电脑/打印机/网络问题" / "邮箱系统" / "MES系统"）
-  if (LOCATION_FAMILY_NAMES.has(canonicalInputSystem)) {
+  // 2b. 模型传了带地点系统的大类名（如 "电脑/打印机/网络问题" / "邮箱系统" / "MES系统"），或已拆分的旧名「电脑/打印机/网络问题（越南）」
+  const isLegacyVietnamDesktop = canonicalInputSystem === "电脑/打印机/网络问题（越南）"
+    && !systems?.options?.has(canonicalInputSystem)
+    && vietnamDesktopOptions(systems).length > 0;
+  if (LOCATION_FAMILY_NAMES.has(canonicalInputSystem) || isLegacyVietnamDesktop) {
     const located = resolveLocatedFamily({
-      family: canonicalInputSystem,
+      family: isLegacyVietnamDesktop ? "电脑/打印机/网络问题" : canonicalInputSystem,
       explicitLocation,
-      textLoc,
+      textLoc: isLegacyVietnamDesktop && !textLoc.region ? { ...textLoc, region: "越南" } : textLoc,
       userProfile,
       systems,
       campusMap,
@@ -459,7 +478,7 @@ export function classifyDraft(rawDraft = {}, { systems, taxonomy, demandTypes = 
         ...rawDraft,
         ticketType,
         systemName: located.systemName,
-        ...(located.location ? { location: rawLocation || located.location } : {}),
+        ...(located.location ? { location: explicitLocation || rawLocation || located.location } : {}),
         ...(located.locationSource ? { locationSource: located.locationSource } : {}),
       },
       clarification: null,
@@ -491,7 +510,7 @@ export function classifyDraft(rawDraft = {}, { systems, taxonomy, demandTypes = 
               ...rawDraft,
               ticketType,
               systemName: located.systemName,
-              ...(located.location ? { location: rawLocation || located.location } : {}),
+              ...(located.location ? { location: explicitLocation || rawLocation || located.location } : {}),
               ...(located.locationSource ? { locationSource: located.locationSource } : {}),
             },
             clarification: null,
