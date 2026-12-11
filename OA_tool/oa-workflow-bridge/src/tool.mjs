@@ -75,6 +75,10 @@ const PARAMETERS = {
       type: "boolean",
       description: "仅 prepare：员工原话已要求直接提交（帮我提交 / 立刻提交等）且事实已齐时传 true，建单后立刻提交。",
     },
+    forceSystem: {
+      type: "boolean",
+      description: "仅 prepare 改稿时使用：只有当员工在确认卡上明确回复「改MES / 改OA / 改ERP」等主动纠正所属系统时才传 true；首次提单禁止传。",
+    },
     context: {
       type: "string",
       enum: ["unclear_reply", "asked_oa_number"],
@@ -102,7 +106,7 @@ const PARAMETERS = {
         externalTicketId: { type: "string", description: "不要传。内部幂等号由插件生成，传入也会被忽略。" },
         ticketType: { type: "string", enum: ["运维支持", "权限申请", "IT需求"], description: "工单类型（必填）。未识别到权限申请 / IT需求 时默认必传运维支持。" },
         systemName: { type: "string", description: "所属系统。电脑/打印机/网络问题、邮箱系统、文件管理系统、MES系统 这 4 类带地点系统一律只传不带括号的系统大类（地址默认由插件从员工人事档案读取）；其余系统传精确系统名，不确定时省略由插件预分诊或兜底。" },
-        location: { type: "string", description: "故障地点或大区。默认留空（由插件从员工人事档案自动带出）。仅当员工本单明确提到园区/大区，或回复改地点时传入：智园 / 大磡 / 深汕 / 光明 / 泗洪 / 越南(含A-D部) / 国内，或字母 A–F。不要写进 problemDescription。" },
+        location: { type: "string", description: "故障园区或大区。默认留空（由插件从员工人事档案自动带出）。仅当员工本单明确提到园区/厂区/大区，或回复改地点时传入中文标准名：智园 / 大磡 / 深汕 / 光明 / 泗洪 / 越南(含A-D部) / 国内。禁止传单字母 A–F，禁止把楼栋/楼层/车间/区域编号（如 A栋、B栋四楼、C区）填进 location。不要写进 problemDescription。" },
         problemDescription: { type: "string", description: "只抄员工文字（中文或越南语原话）。短句短抄；长文或断续多轮按顺序合并。不要写提交口令、见图、未说明。" },
         impactScope: { type: "string", description: "可选。员工没说就不要传。" },
         occurredAt: { type: "string", description: "可选。员工没说就不要传。" },

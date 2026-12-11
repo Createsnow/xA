@@ -279,7 +279,7 @@ docker run --rm --entrypoint ls xa-gateway-oa:2026.9.2 /opt/xa/oa-workflow-bridg
           {
             "id": "${XA_DOMESTIC_MODEL_ID}",
             "name": "qwen3.8 flash",
-            "reasoning": false,
+            "reasoning": true,
             "input": ["text"],
             "compat": {
               "thinkingFormat": "qwen",
@@ -295,6 +295,7 @@ docker run --rm --entrypoint ls xa-gateway-oa:2026.9.2 /opt/xa/oa-workflow-bridg
   },
   "agents": {
     "defaults": {
+      "thinkingDefault": "off",
       "skipBootstrap": true,
       "bootstrapMaxChars": 40000,
       "skills": []
@@ -380,7 +381,7 @@ docker logs --tail 60 xa-gateway
           {
             "id": "${XA_DOMESTIC_MODEL_ID}",
             "name": "qwen3.8 flash",
-            "reasoning": false,
+            "reasoning": true,
             "input": ["text"],
             "compat": {
               "thinkingFormat": "qwen",
@@ -405,6 +406,7 @@ docker logs --tail 60 xa-gateway
   },
   "agents": {
     "defaults": {
+      "thinkingDefault": "off",
       "skipBootstrap": true,
       "bootstrapMaxChars": 40000,
       "skills": []

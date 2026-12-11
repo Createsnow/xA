@@ -106,6 +106,7 @@ export async function prepare(env) {
     demandTypes: demandTypes || DEFAULT_DEMAND_TYPES,
     userProfile: identity,
     campusMap: campusMap || undefined,
+    forceSystem: Boolean(params.forceSystem),
   });
   if (classified.clarification) {
     const summary = summarize(params.draft?.problemDescription || "");

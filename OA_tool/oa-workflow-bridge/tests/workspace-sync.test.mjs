@@ -83,8 +83,21 @@ test("AGENTS.md 要求 ticketType 必填且未识别出需求/权限时默认必
   assert.match(markdown, /- `ticketType`（必填）：.*必传 `运维支持`/);
 });
 
-test("AGENTS.md 要求 4 类带地点系统只传大类、location 默认留空由人事档案补全", async () => {
+test("AGENTS.md 要求 4 类带地点系统只传大类、location 默认留空由人事档案补全且禁填楼栋/单字母", async () => {
   const markdown = await readFile(AGENTS_URL, "utf8");
   assert.match(markdown, /- `systemName`：.*4 类带地点的系统一律只传不带括号的系统大类/);
   assert.match(markdown, /- `location`：\*\*默认留空\*\*.*人事档案/);
+  assert.match(markdown, /禁止传单字母 `A–F`/);
+  assert.match(markdown, /楼栋/);
+});
+
+test("openclaw.json 百炼 Qwen 配置齐全：reasoning=true + compat.thinkingFormat=qwen + supportsDeveloperRole=false + thinkingDefault=off", async () => {
+  const configUrl = new URL("../../../openclaw/openclaw.json", import.meta.url);
+  const config = JSON.parse(await readFile(configUrl, "utf8"));
+  const model = config.models.providers.bailian.models[0];
+  assert.equal(model.reasoning, true);
+  assert.equal(model.compat.thinkingFormat, "qwen");
+  assert.equal(model.compat.supportsDeveloperRole, false);
+  assert.equal(config.agents.defaults.thinkingDefault, "off");
+  assert.equal(config.agents.entries.itservicedeskagent.thinkingDefault, "off");
 });

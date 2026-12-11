@@ -31,15 +31,15 @@ API Key、Base URL、模型必须同一地域：
 
 | 字段 | 值 | 不写的后果 |
 | --- | --- | --- |
-| `models[].reasoning` | `false` | 百炼不支持 `developer` 角色，400 或空回复 |
-| `models[].compat` | `{"thinkingFormat": "qwen", "supportsDeveloperRole": false}` | 自定义 Provider 不会发 `enable_thinking: false`，Qwen3 按默认 xhigh 先思考，每轮多等 8～20 秒 |
+| `models[].reasoning` | `true` | 为 `false` 时底层 `openai-completions` 会跳过 `thinkingFormat: "qwen"`，请求体不发 `enable_thinking: false`，Qwen3 仍会按默认思考链输出上千 `reasoningTokens`（拖慢到 15～25 秒）；不用担心 `developer` 角色，已由 `supportsDeveloperRole: false` 拦截 |
+| `models[].compat` | `{"thinkingFormat": "qwen", "supportsDeveloperRole": false}` | 缺 `thinkingFormat: "qwen"` 不发 `enable_thinking: false`；缺 `supportsDeveloperRole: false` 且 `reasoning: true` 会发 `developer` 角色导致百炼 400 |
 | `models[].input` | `["text"]` | 含 `image` 会把百炼登记成图片理解后端 |
 | Provider `timeoutSeconds` | `20`（与 `api` 同级，不小于约 15） | 首包卡住时空等约 27 秒（`timeoutMs=undefined`） |
-| Agent `thinkingDefault` | `"off"` | 日志出现 `thinking=on` |
+| Agent `thinkingDefault` | `"off"`（`defaults` 与 `entries.<id>` 均写） | 日志出现 `thinking=on`，或 `reasoning: true` 时发 `enable_thinking: true` |
 | `tools.media.image/audio/video.enabled` | 全 `false`；不设 `imageModel` | 每张图多约 7 秒 `apply_media_understanding` |
 | `~/xa/workspace/MEMORY.md` | 存在即可（仓库已带占位） | 群聊 `read failed: ENOENT … MEMORY.md` 后再跑一轮模型 |
 
-日志里的 `thinking=off` 只是 OpenClaw 会话开关，**不能代替** `compat.thinkingFormat`；后者才决定请求体里有没有 `enable_thinking`。`config validate` 报 `thinkingFormat` / `timeoutSeconds` 非法，说明镜像太旧，先升级，不要删字段。
+日志里的 `thinking=off` 只是 OpenClaw 会话开关，**不能代替** `models[].reasoning: true` + `compat.thinkingFormat: "qwen"`；三者同时配齐（再加 `supportsDeveloperRole: false` 防止发 `developer` 角色）才会在请求体里真正发出 `enable_thinking: false`。`config validate` 报 `thinkingFormat` / `timeoutSeconds` 非法，说明镜像太旧，先升级，不要删字段。
 
 禁止：json 写 Key / Base URL 明文；`config set models.providers…` 写真值；`onboard` / `models auth paste-api-key`；在 `auth.profiles` 放 `apiKey`。
 
@@ -49,7 +49,7 @@ API Key、Base URL、模型必须同一地域：
 
 | 检查 | 正常 | 不正常 → 处理 |
 | --- | --- | --- |
-| `model-fetch` 200 → `kind=final` 间隔 | 2～5 秒 | 8～20 秒 → 补 `compat.thinkingFormat: "qwen"` |
+| `model-fetch` 200 → `kind=final` 间隔 | 2～5 秒（`reasoningTokens=0`） | 8～25 秒或 `reasoningTokens > 0` → 检查 `models[].reasoning: true`、`compat.thinkingFormat: "qwen"`、`compat.supportsDeveloperRole: false` 与 `thinkingDefault: "off"` 是否齐全 |
 | `[model-fetch] start … timeoutMs=` | `20000` | `undefined` → 补 `timeoutSeconds: 20` |
 | 发图后 `apply_media_understanding` | 无或几十毫秒 | 数秒 → 关 `tools.media`，`input` 收成 `["text"]` |
 | 群聊寒暄 | 一次 `model-fetch` | 先 `ENOENT … MEMORY.md` 再第二次 → 补 `MEMORY.md` |

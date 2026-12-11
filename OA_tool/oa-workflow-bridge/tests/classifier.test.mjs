@@ -645,3 +645,121 @@ test("地址默认来自人事防呆：模型偷猜带括号园区时自动剥�
   assert.equal(mailToDomestic.summary.systemName, "邮箱系统（国内）");
   assert.equal(mailToDomestic.summary.location, null);
 });
+
+test("现网回归：B栋误抽 location=B 不错译大磡，无 MES 特征的打印/音响问题误猜 MES 时自动纠偏回电脑打印类并保留人事园区", async (t) => {
+  const [systems, taxonomy] = await Promise.all([loadSystems(), loadTaxonomy()]);
+  const zhiyuanProfile = { defaultCampus: "智园", defaultRegion: "国内" };
+  const text = "B栋四楼353ND胶水打印不了有效期，胶水过期没有音响提示！";
+
+  // 1. 复现现网精确入参：模型传 systemName="MES系统" + location="B" → 纠偏为 电脑/打印机/网络问题（智园）+ 智园(profile)
+  const exactProdBug = classifyDraft(
+    { ticketType: "运维支持", systemName: "MES系统", location: "B", problemDescription: text },
+    { systems, taxonomy, userProfile: zhiyuanProfile },
+  );
+  assert.equal(exactProdBug.clarification, null);
+  assert.equal(exactProdBug.draft.systemName, "电脑/打印机/网络问题（智园）");
+  assert.equal(exactProdBug.draft.location, "智园");
+  assert.equal(exactProdBug.draft.locationSource, "profile");
+  assert.equal(exactProdBug.meta.systemSource, "classifier:mes_guard");
+
+  // 2. 模型传带括号 MES系统（大磡）或楼栋字符串（B栋 / B栋四楼 / B 栋 / 四楼）同样回退电脑打印类 + 智园(profile)
+  for (const loc of ["B", "B栋", "B栋四楼", "B 栋", "四楼"]) {
+    const res = classifyDraft(
+      { ticketType: "运维支持", systemName: "MES系统（大磡）", location: loc, problemDescription: text },
+      { systems, taxonomy, userProfile: zhiyuanProfile },
+    );
+    assert.equal(res.clarification, null, `location=${loc} 不应追问`);
+    assert.equal(res.draft.systemName, "电脑/打印机/网络问题（智园）", `location=${loc} 应归电脑打印(智园)`);
+    assert.equal(res.draft.location, "智园");
+    assert.equal(res.draft.locationSource, "profile");
+  }
+
+  // 3. 仅提音响提示（无「打印不了」）同样归电脑打印类，不被误猜成 MES
+  const speakerOnly = classifyDraft(
+    { ticketType: "运维支持", systemName: "MES系统", location: "B", problemDescription: "B栋四楼353ND胶水过期没有音响提示！" },
+    { systems, taxonomy, userProfile: zhiyuanProfile },
+  );
+  assert.equal(speakerOnly.clarification, null);
+  assert.equal(speakerOnly.draft.systemName, "电脑/打印机/网络问题（智园）");
+  assert.equal(speakerOnly.draft.location, "智园");
+  assert.equal(speakerOnly.draft.locationSource, "profile");
+
+  // 4. 真正含 MES 特征的 B栋工单：忽略 B→大磡，但保留 MES 系统并按国内追问 MES 厂区
+  const realMesInB = classifyDraft(
+    { ticketType: "运维支持", systemName: "MES系统", location: "B", problemDescription: "B栋四楼产线3D扫码过站MES报工失败" },
+    { systems, taxonomy, userProfile: zhiyuanProfile },
+  );
+  assert.equal(realMesInB.clarification?.code, "NEED_LOCATION");
+  assert.deepEqual(realMesInB.clarification.options, ["- MES系统（大磡）", "- MES系统（深汕）"]);
+
+  // 5. 邮箱/文件系统缺大区时不再用与 A–F 冲突的 A./B. 字母菜单
+  const mailNoProfile = classifyDraft(
+    { ticketType: "运维支持", systemName: "邮箱系统", problemDescription: "收不到外部邮件" },
+    { systems, taxonomy, userProfile: null },
+  );
+  assert.equal(mailNoProfile.clarification?.code, "NEED_LOCATION");
+  assert.doesNotMatch(mailNoProfile.clarification.question, /回字母/);
+  assert.deepEqual(mailNoProfile.clarification.options, ["- 邮箱系统（国内）", "- 邮箱系统（越南）"]);
+
+  // 6. 端到端 prepare：首次误传 MES + location=B 自动纠偏；用户明确「改大磡」或「改MES(forceSystem=true)」均正常生效
+  const stateDir = await mkdtemp(path.join(os.tmpdir(), "xa-oa-prod-regress-"));
+  t.after(() => rm(stateDir, { recursive: true, force: true }));
+  await mkdir(path.join(stateDir, "media", "inbound"), { recursive: true });
+  const factory = createOAWorkflowToolFactory({
+    stateDir,
+    stateStore: createTestStore(),
+    dependencies: {
+      loadConfig: async () => ({
+        active: true,
+        baseUrl: "https://adtekoa.com",
+        workflowId: 602,
+        isnextflow: "0",
+        attachmentFieldName: "scfj",
+        pendingTtlHours: 24,
+        maxAttachmentBytes: 1024 * 1024,
+        maxTotalAttachmentBytes: 2 * 1024 * 1024,
+        inboxTtlMinutes: 30,
+        identity: { adapter: "on" },
+      }),
+      identityAdapter: {
+        resolve: async () => ({
+          mappingCode: "map-prod-regress",
+          oaUserId: "30538",
+          defaultCampus: "智园",
+          defaultRegion: "国内",
+        }),
+      },
+      clientFactory: () => ({ createRequest: async () => ({ requestId: "1700010" }) }),
+    },
+  });
+  const ctx = { messageChannel: "wecom", requesterSenderId: "wecom-prod-regress", sessionKey: "wecom:direct:pr1", sessionId: "sess-pr1" };
+
+  const first = parse(await factory(ctx).execute("call-1", {
+    action: "prepare",
+    draft: { ticketType: "运维支持", systemName: "MES系统", location: "B", problemDescription: text },
+  }));
+  assert.equal(first.code, "AWAITING_CONFIRMATION");
+  assert.equal(first.summary.systemName, "电脑/打印机/网络问题（智园）");
+  assert.equal(first.summary.location, "智园");
+  assert.equal(first.summary.locationSource, "profile");
+  assert.equal(first.summary.handlerNames, "郑鹏程");
+  assert.match(first.replyZh, /📍 地点：智园（默认，不对请直接回复园区名）/);
+
+  const changeCampus = parse(await factory(ctx).execute("call-2", {
+    action: "prepare",
+    draft: { ticketType: "运维支持", systemName: "电脑/打印机/网络问题", location: "大磡", problemDescription: text },
+  }));
+  assert.equal(changeCampus.code, "AWAITING_CONFIRMATION");
+  assert.equal(changeCampus.summary.systemName, "电脑/打印机/网络问题（大磡）");
+  assert.equal(changeCampus.summary.location, "大磡");
+  assert.equal(changeCampus.summary.locationSource, "explicit");
+
+  const forceMes = parse(await factory(ctx).execute("call-3", {
+    action: "prepare",
+    forceSystem: true,
+    draft: { ticketType: "运维支持", systemName: "MES系统", problemDescription: text },
+  }));
+  assert.equal(forceMes.code, "NEED_LOCATION");
+  assert.match(forceMes.replyZh, /MES系统（大磡）/);
+  assert.match(forceMes.replyZh, /MES系统（深汕）/);
+});

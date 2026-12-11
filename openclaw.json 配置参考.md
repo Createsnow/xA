@@ -69,7 +69,7 @@ agents.entries.itservicedeskagent
 
 ## 4. `models`
 
-见 [DashScope 兼容 Provider 配置手册.md](DashScope%20兼容%20Provider%20配置手册.md) 第 1、3 节：Provider 键 `bailian`；`timeoutSeconds: 20`；条目 `reasoning: false`、`compat.thinkingFormat: "qwen"`、`input: ["text"]`、`name` 必填。
+见 [DashScope 兼容 Provider 配置手册.md](DashScope%20兼容%20Provider%20配置手册.md) 第 1、3 节：Provider 键 `bailian`；`timeoutSeconds: 20`；条目 `reasoning: true`、`compat: {"thinkingFormat": "qwen", "supportsDeveloperRole": false}`、`input: ["text"]`、`name` 必填（配 `thinkingDefault: "off"` 才会真正发 `enable_thinking: false` 且不发 `developer` 角色）。
 
 ## 5. `session`
 

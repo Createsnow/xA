@@ -600,7 +600,7 @@ test("问题预览由插件从员工原话截取，模型传的 summary 不再�
   assert.equal(draft.summary, "OA 待办打不开");
 });
 
-test("地点可传字母 A–F，插件翻译成园区名", () => {
+test("地点可传字母 A–F，插件翻译成园区名；「B 栋」等非园区后缀不误译成大磡", () => {
   const draft = normalizeDraft({
     externalTicketId: "IT-20260805-120000-LOCA",
     ticketType: "运维支持",
@@ -609,12 +609,27 @@ test("地点可传字母 A–F，插件翻译成园区名", () => {
     problemDescription: "电脑死机。",
   }, SYSTEMS);
   assert.equal(draft.location, "智园");
+  const prefixed = normalizeDraft({
+    externalTicketId: "IT-20260805-120000-LOCD",
+    ticketType: "运维支持",
+    systemName: "电脑/打印机/网络问题（智园）",
+    location: "A. 智园",
+    problemDescription: "电脑死机。",
+  }, SYSTEMS);
+  assert.equal(prefixed.location, "智园");
   assert.throws(() => normalizeDraft({
     externalTicketId: "IT-20260805-120000-LOCB",
     ticketType: "运维支持",
     systemName: "电脑/打印机/网络问题（智园）",
     location: "1",
     problemDescription: "电脑死机。",
+  }, SYSTEMS), (error) => error.code === "INVALID_LOCATION");
+  assert.throws(() => normalizeDraft({
+    externalTicketId: "IT-20260805-120000-LOCC",
+    ticketType: "运维支持",
+    systemName: "电脑/打印机/网络问题（智园）",
+    location: "B 栋",
+    problemDescription: "B栋四楼打印不了。",
   }, SYSTEMS), (error) => error.code === "INVALID_LOCATION");
 });
 

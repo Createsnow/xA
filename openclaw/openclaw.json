@@ -11,7 +11,7 @@
           {
             "id": "${XA_DOMESTIC_MODEL_ID}",
             "name": "qwen3.8 flash",
-            "reasoning": false,
+            "reasoning": true,
             "input": [
               "text"
             ],
@@ -43,6 +43,7 @@
   },
   "agents": {
     "defaults": {
+      "thinkingDefault": "off",
       "skipBootstrap": true,
       "bootstrapMaxChars": 40000,
       "skills": []

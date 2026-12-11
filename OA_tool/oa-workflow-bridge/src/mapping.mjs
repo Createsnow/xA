@@ -126,7 +126,7 @@ export function locationFromInput(value) {
   if (!text) return "";
   const upper = text.toUpperCase();
   if (LOCATION_LETTERS[upper]) return LOCATION_LETTERS[upper];
-  // 兼容「A、智园」「A. 智园」等回复
+  // 兼容「A、智园」「A. 智园」等回复（仅当字母后文本本身也是合法园区或别称时才翻译，避免「B 栋」「C 四楼」误译为园区）
   const letterPrefix = /^([A-F])[.、\s]+(.+)$/i.exec(text);
   if (letterPrefix && LOCATION_LETTERS[letterPrefix[1].toUpperCase()]) {
     const rest = letterPrefix[2].trim();
@@ -134,7 +134,6 @@ export function locationFromInput(value) {
     if (LOCATION_ALIASES[rest] || LOCATION_ALIASES[rest.toUpperCase()]) {
       return LOCATION_ALIASES[rest] || LOCATION_ALIASES[rest.toUpperCase()];
     }
-    return LOCATION_LETTERS[letterPrefix[1].toUpperCase()];
   }
   return LOCATION_ALIASES[text] || LOCATION_ALIASES[upper] || text;
 }
