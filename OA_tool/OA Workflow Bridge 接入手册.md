@@ -142,7 +142,7 @@ Docker 必须设 `OPENCLAW_STATE_DIR=/home/node/.openclaw`，否则 staging 不�
 
 ### 3.1 未命中兜底
 
-AGENTS.md 规则零条命中、但确实是 IT 方面的事时，模型不传 `ticketType` / `systemName`，插件确定性地兜底：
+`ticketType` 要求模型必填（未识别出 `权限申请` / `IT需求` 时默认必传 `运维支持`）；`systemName` 未命中时可省略交由插件预分诊或兜底。若调用方仍漏传 `ticketType` / `systemName`，插件保留确定性兜底：
 
 | 模型传了 | 插件按 |
 | --- | --- |
@@ -219,7 +219,7 @@ Schema `additionalProperties: false`。可信上下文必须是：`messageChanne
 
 ### 6.1 `prepare`
 
-`draft` 必填 `problemDescription`（≤6000，只抄员工文字）。问题预览由插件截取（全文 ≤20 字原样，否则到第一个句读或硬截 20 字加「...」），模型不传。`ticketType` / `systemName` 命中才传，未命中按 3.1 兜底。电脑类传 `location`：园区名或员工回的字母 `A`–`F`（A 智园、B 大磡、C 深汕、D 越南、E 光明、F 泗洪）。IT 需求另要 `demandType`（见 `demand-types.json` 的 8 项枚举，支持字母 A–H；多个流程需求须分单提交）、`monthlyHours`（≥0）。可选 `impactScope` / `occurredAt` / `attemptedMeasures`。内部幂等号 `IT-YYYYMMDD-HHMMSS-XXXX` 由插件按 `WeComReceivedAt`（Asia/Bangkok）+ `message_id` 生成。
+`draft` 必填 `ticketType`（未识别出 `权限申请` / `IT需求` 时默认必传 `运维支持`，插件仍保留漏传兜底）与 `problemDescription`（≤6000，只抄员工文字）。问题预览由插件截取（全文 ≤20 字原样，否则到第一个句读或硬截 20 字加「...」），模型不传。带地点的 4 类系统（电脑/打印机/网络问题、邮箱系统、文件管理系统、MES系统）由模型只传不带括号的大类名，地点默认由插件按员工 OA 人事档案自动补全；仅员工明确提到或要求修改地点时才传 `location`（园区名、大区词「国内/越南」或字母 `A`–`F`）。若模型未收到用户地点却自行猜了带括号的系统名，插件在存在人事画像时会自动剥离后缀并回退到员工默认园区。其余系统命中才传，未命中按 3.1 兜底。IT 需求另要 `demandType`（见 `demand-types.json` 的 8 项枚举，支持字母 A–H；多个流程需求须分单提交）、`monthlyHours`（≥0）。可选 `impactScope` / `occurredAt` / `attemptedMeasures`。内部幂等号 `IT-YYYYMMDD-HHMMSS-XXXX` 由插件按 `WeComReceivedAt`（Asia/Bangkok）+ `message_id` 生成。
 
 - 此人已有待确认单：作废并替换（见 2.6）。同一条消息重复 prepare 静默替换。提交中 / 待对账的单挡住新单（`RECONCILIATION_REQUIRED`）。
 - `submitNow: true`：员工原话已要求直接提交时，建单后立刻提交，回执就是提交结果。

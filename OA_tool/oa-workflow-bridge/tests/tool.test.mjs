@@ -1216,3 +1216,11 @@ test("员工可见回复兜底：没有专门卡片的码也带 replyZh（等于
   assert.equal(result.replyZh, result.hintZh);
   assert.match(result.replyZh, /确认号/);
 });
+
+test("tool schema：draft 将 ticketType 设为必填（默认运维支持），systemName 保持可选", () => {
+  const tool = createOAWorkflowToolFactory({ stateDir: os.tmpdir(), stateStore: createTestStore() })(context());
+  const draftSchema = tool.parameters.properties.draft;
+  assert.deepEqual(draftSchema.required, ["ticketType", "problemDescription"]);
+  assert.match(draftSchema.properties.ticketType.description, /必填.*运维支持/);
+  assert.equal(draftSchema.required.includes("systemName"), false);
+});

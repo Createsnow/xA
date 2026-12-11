@@ -474,3 +474,174 @@ test("按大区过滤地点追问：国内员工 MES/桌面追问不抛出越南
   assert.equal(explicitFixToMes.clarification?.code, "NEED_LOCATION");
   assert.deepEqual(explicitFixToMes.clarification.options, ["- MES系统（大磡）", "- MES系统（深汕）"]);
 });
+
+test("车间/通用打印口语表达归电脑打印类，不误判为 MES 或账号密码问题", async () => {
+  const [systems, taxonomy] = await Promise.all([loadSystems(), loadTaxonomy()]);
+
+  const gluePrintWithProfile = classifyDraft(
+    { problemDescription: "B栋四楼353ND胶水打印不了有效期，胶水过期没有音响提示！" },
+    { systems, taxonomy, userProfile: { defaultCampus: "智园", defaultRegion: "国内" } },
+  );
+  assert.equal(gluePrintWithProfile.clarification, null);
+  assert.equal(gluePrintWithProfile.draft.ticketType, "运维支持");
+  assert.equal(gluePrintWithProfile.draft.systemName, "电脑/打印机/网络问题（智园）");
+  assert.equal(gluePrintWithProfile.draft.location, "智园");
+  assert.equal(gluePrintWithProfile.draft.locationSource, "profile");
+
+  const phrases = [
+    "大磡车间有效期打印不了",
+    "大磡这台设备不能打印",
+    "大磡文档打不出",
+    "大磡打印失败请看下",
+    "大磡打印异常",
+    "大磡点击打印没反应",
+  ];
+  for (const problemDescription of phrases) {
+    const res = classifyDraft({ problemDescription }, { systems, taxonomy });
+    assert.equal(res.clarification, null, `不应触发追问: ${problemDescription}`);
+    assert.equal(res.draft.ticketType, "运维支持", `期望运维支持: ${problemDescription}`);
+    assert.equal(res.draft.systemName, "电脑/打印机/网络问题（大磡）", `期望大磡电脑打印类: ${problemDescription}`);
+  }
+
+  // 含 MES/产线在线打标强特征时仍保持归 MES，不被通用打印词抢走
+  const mesBarcodePrint = classifyDraft(
+    { problemDescription: "大磡产线在线打印条码失败" },
+    { systems, taxonomy },
+  );
+  assert.equal(mesBarcodePrint.draft.systemName, "MES系统（大磡）");
+});
+
+test("地址默认来自人事防呆：模型偷猜带括号园区时自动剥离回退到人事园区，仅用户改地点或原文写明时才覆盖", async (t) => {
+  const [systems, taxonomy] = await Promise.all([loadSystems(), loadTaxonomy()]);
+  const zhiyuanProfile = { defaultCampus: "智园", defaultRegion: "国内" };
+  const vnProfile = { defaultCampus: "越南B部", defaultRegion: "越南" };
+
+  // 1. 正常新口径：模型只传系统大类 + 不传 location → 默认取人事智园
+  const cleanFamily = classifyDraft(
+    { ticketType: "运维支持", systemName: "电脑/打印机/网络问题", problemDescription: "打印机卡纸了" },
+    { systems, taxonomy, userProfile: zhiyuanProfile },
+  );
+  assert.equal(cleanFamily.clarification, null);
+  assert.equal(cleanFamily.draft.systemName, "电脑/打印机/网络问题（智园）");
+  assert.equal(cleanFamily.draft.location, "智园");
+  assert.equal(cleanFamily.draft.locationSource, "profile");
+
+  // 2. 关键防呆：智园员工未提地点，模型擅自猜了「大磡」→ 剥离后缀强制回退智园
+  const guessedDakan = classifyDraft(
+    { ticketType: "运维支持", systemName: "电脑/打印机/网络问题（大磡）", problemDescription: "打印机卡纸了" },
+    { systems, taxonomy, userProfile: zhiyuanProfile },
+  );
+  assert.equal(guessedDakan.clarification, null);
+  assert.equal(guessedDakan.draft.systemName, "电脑/打印机/网络问题（智园）");
+  assert.equal(guessedDakan.draft.location, "智园");
+  assert.equal(guessedDakan.draft.locationSource, "profile");
+
+  // 3. 智园员工报 MES（智园无 MES 站点），模型擅自猜「MES系统（大磡）」→ 不盲落大磡，追问国内 MES 厂区
+  const guessedMes = classifyDraft(
+    { ticketType: "运维支持", systemName: "MES系统（大磡）", problemDescription: "MES报工失败" },
+    { systems, taxonomy, userProfile: zhiyuanProfile },
+  );
+  assert.equal(guessedMes.clarification?.code, "NEED_LOCATION");
+  assert.deepEqual(guessedMes.clarification.options, ["- MES系统（大磡）", "- MES系统（深汕）"]);
+
+  // 4. 越南员工报邮箱未提地区，模型擅自猜「邮箱系统（国内）」→ 回退越南邮箱
+  const guessedMail = classifyDraft(
+    { ticketType: "运维支持", systemName: "邮箱系统（国内）", problemDescription: "收不到外部邮件" },
+    { systems, taxonomy, userProfile: vnProfile },
+  );
+  assert.equal(guessedMail.clarification, null);
+  assert.equal(guessedMail.draft.systemName, "邮箱系统（越南）");
+  assert.equal(guessedMail.draft.locationSource, "profile");
+
+  // 5. 用户明确说「改大磡」→ 传 location=大磡（无论系统传大类还是残留旧括号）都覆盖人事默认
+  const changedByFamily = classifyDraft(
+    { ticketType: "运维支持", systemName: "电脑/打印机/网络问题", location: "大磡", problemDescription: "打印机卡纸了" },
+    { systems, taxonomy, userProfile: zhiyuanProfile },
+  );
+  assert.equal(changedByFamily.draft.systemName, "电脑/打印机/网络问题（大磡）");
+  assert.equal(changedByFamily.draft.location, "大磡");
+  assert.equal(changedByFamily.draft.locationSource, "explicit");
+
+  const changedWithStaleSuffix = classifyDraft(
+    { ticketType: "运维支持", systemName: "电脑/打印机/网络问题（智园）", location: "大磡", problemDescription: "打印机卡纸了" },
+    { systems, taxonomy, userProfile: zhiyuanProfile },
+  );
+  assert.equal(changedWithStaleSuffix.draft.systemName, "电脑/打印机/网络问题（大磡）");
+  assert.equal(changedWithStaleSuffix.draft.location, "大磡");
+  assert.equal(changedWithStaleSuffix.draft.locationSource, "explicit");
+
+  // 6. 智园员工首句原文写了「大磡」，即使模型误传「智园」也按原文大磡落地
+  const textOverridesStaleModel = classifyDraft(
+    { ticketType: "运维支持", systemName: "电脑/打印机/网络问题（智园）", problemDescription: "大磡车间打印机卡纸了" },
+    { systems, taxonomy, userProfile: zhiyuanProfile },
+  );
+  assert.equal(textOverridesStaleModel.draft.systemName, "电脑/打印机/网络问题（大磡）");
+  assert.equal(textOverridesStaleModel.draft.location, "大磡");
+  assert.equal(textOverridesStaleModel.draft.locationSource, "text");
+
+  // 7. 端到端 prepare：越南员工报邮箱改「国内」不报 INVALID_LOCATION；智园员工被模型猜大磡时确认卡显示智园（默认）；非法 location 仍拒单
+  const stateDir = await mkdtemp(path.join(os.tmpdir(), "xa-oa-loc-guard-"));
+  t.after(() => rm(stateDir, { recursive: true, force: true }));
+  await mkdir(path.join(stateDir, "media", "inbound"), { recursive: true });
+  let currentProfile = zhiyuanProfile;
+  const factory = createOAWorkflowToolFactory({
+    stateDir,
+    stateStore: createTestStore(),
+    dependencies: {
+      loadConfig: async () => ({
+        active: true,
+        baseUrl: "https://adtekoa.com",
+        workflowId: 602,
+        isnextflow: "0",
+        attachmentFieldName: "scfj",
+        pendingTtlHours: 24,
+        maxAttachmentBytes: 1024 * 1024,
+        maxTotalAttachmentBytes: 2 * 1024 * 1024,
+        inboxTtlMinutes: 30,
+        identity: { adapter: "on" },
+      }),
+      identityAdapter: {
+        resolve: async () => ({
+          mappingCode: "map-loc-guard",
+          oaUserId: "30009",
+          ...currentProfile,
+        }),
+      },
+      clientFactory: () => ({ createRequest: async () => ({ requestId: "1700009" }) }),
+    },
+  });
+  const ctx = { messageChannel: "wecom", requesterSenderId: "wecom-loc-guard", sessionKey: "wecom:direct:lg1", sessionId: "sess-lg1" };
+
+  const guarded = parse(await factory(ctx).execute("call-1", {
+    action: "prepare",
+    draft: { ticketType: "运维支持", systemName: "电脑/打印机/网络问题（大磡）", problemDescription: "电脑连不上打印机" },
+  }));
+  assert.equal(guarded.code, "AWAITING_CONFIRMATION");
+  assert.equal(guarded.summary.systemName, "电脑/打印机/网络问题（智园）");
+  assert.equal(guarded.summary.location, "智园");
+  assert.match(guarded.replyZh, /📍 地点：智园（默认，不对请直接回复园区名）/);
+
+  const explicitOverride = parse(await factory(ctx).execute("call-2", {
+    action: "prepare",
+    draft: { ticketType: "运维支持", systemName: "电脑/打印机/网络问题", location: "大磡", problemDescription: "电脑连不上打印机" },
+  }));
+  assert.equal(explicitOverride.code, "AWAITING_CONFIRMATION");
+  assert.equal(explicitOverride.summary.systemName, "电脑/打印机/网络问题（大磡）");
+  assert.equal(explicitOverride.summary.location, "大磡");
+  assert.match(explicitOverride.replyZh, /📍 地点：大磡\n/);
+
+  const invalidLoc = parse(await factory(ctx).execute("call-3", {
+    action: "prepare",
+    draft: { ticketType: "运维支持", systemName: "电脑/打印机/网络问题", location: "深圳", problemDescription: "电脑连不上打印机" },
+  }));
+  assert.equal(invalidLoc.code, "INVALID_LOCATION");
+
+  currentProfile = vnProfile;
+  const mailToDomestic = parse(await factory(ctx).execute("call-4", {
+    action: "prepare",
+    draft: { ticketType: "运维支持", systemName: "邮箱系统", location: "国内", problemDescription: "邮箱发不出邮件" },
+  }));
+  assert.equal(mailToDomestic.code, "AWAITING_CONFIRMATION");
+  assert.equal(mailToDomestic.summary.systemName, "邮箱系统（国内）");
+  assert.equal(mailToDomestic.summary.location, null);
+});

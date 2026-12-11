@@ -77,3 +77,14 @@ test("AGENTS.md IT 需求类型清单与 demand-types.json 一致（含顺序与
   assert.deepEqual(listed, Object.keys(demandTypes), "AGENTS.md IT 需求类型列表与 demand-types.json 不一致");
   assert.match(blockMatch[1], /多个流程需求请分多个工单提交/);
 });
+
+test("AGENTS.md 要求 ticketType 必填且未识别出需求/权限时默认必传运维支持", async () => {
+  const markdown = await readFile(AGENTS_URL, "utf8");
+  assert.match(markdown, /- `ticketType`（必填）：.*必传 `运维支持`/);
+});
+
+test("AGENTS.md 要求 4 类带地点系统只传大类、location 默认留空由人事档案补全", async () => {
+  const markdown = await readFile(AGENTS_URL, "utf8");
+  assert.match(markdown, /- `systemName`：.*4 类带地点的系统一律只传不带括号的系统大类/);
+  assert.match(markdown, /- `location`：\*\*默认留空\*\*.*人事档案/);
+});

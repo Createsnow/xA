@@ -299,17 +299,17 @@ function mesSiteOptions(region, systems) {
  * 将带地点的系统大类（桌面 / 邮箱 / 文件系统 / MES）结合「显式地点 > 正文地点 > HRM 默认画像」落地到精确系统名。
  * 无法唯一落地时返回 `clarification`（由上游原样追问，不掉入「其他」）。
  */
-function resolveLocatedFamily({ family, explicitLocation, textLoc, userProfile, systems, campusMap }) {
+function resolveLocatedFamily({ family, explicitLocation, explicitRegion: rawExplicitRegion = "", textLoc, userProfile, systems, campusMap }) {
   const profileCampus = sanitizeCampus(userProfile?.defaultCampus);
   const profileRegion = sanitizeRegion(userProfile?.defaultRegion) || regionOfCampus(profileCampus, campusMap);
 
-  const explicitRegion = explicitLocation ? regionOfCampus(explicitLocation, campusMap) : "";
+  const explicitRegion = (explicitLocation ? regionOfCampus(explicitLocation, campusMap) : "") || sanitizeRegion(rawExplicitRegion);
   const chosenRegion = explicitRegion || textLoc.region || profileRegion;
   const profileCampusMatchesRegion = !profileCampus
     || !chosenRegion
     || (profileRegion || regionOfCampus(profileCampus, campusMap)) === chosenRegion;
   const chosenCampus = explicitLocation || textLoc.campus || (profileCampusMatchesRegion ? profileCampus : "");
-  const locationSource = explicitLocation
+  const locationSource = (explicitLocation || explicitRegion)
     ? "explicit"
     : ((textLoc.campus || textLoc.region) ? "text" : ((chosenCampus || profileRegion) ? "profile" : ""));
 
@@ -402,6 +402,59 @@ function resolveLocatedFamily({ family, explicitLocation, textLoc, userProfile, 
 
 const LOCATION_FAMILY_NAMES = new Set(["电脑/打印机/网络问题", "邮箱系统", "文件管理系统", "MES系统"]);
 
+function splitLocatedSystem(systemName) {
+  const normalized = normalizeSystemPunctuation(systemName);
+  const desktop = /^电脑\/打印机\/网络问题（([^）]+)）$/.exec(normalized);
+  if (desktop) return { family: "电脑/打印机/网络问题", suffix: desktop[1] };
+  const regionSys = /^(邮箱系统|文件管理系统)（(国内|越南)）$/.exec(normalized);
+  if (regionSys) return { family: regionSys[1], suffix: regionSys[2] };
+  const mes = /^MES系统（([^）]+)）$/.exec(normalized);
+  if (mes) return { family: "MES系统", suffix: mes[1] };
+  return null;
+}
+
+function parseExplicitRegion(rawLocation, explicitCampus, campusMap) {
+  if (explicitCampus) return regionOfCampus(explicitCampus, campusMap);
+  const text = String(rawLocation ?? "").trim();
+  if (!text) return "";
+  if (text === "国内" || text === "中国" || text === "中国大陆") return "国内";
+  if (text === "越南" || /^vietnam$/i.test(text) || /^việt\s*nam$/i.test(text)) return "越南";
+  const paren = /[（(](国内|越南)[）)]\s*$/.exec(text);
+  if (paren) return paren[1];
+  return "";
+}
+
+function regionOfLocatedSuffix(suffix, campusMap) {
+  const region = sanitizeRegion(suffix);
+  if (region) return region;
+  return regionOfCampus(sanitizeCampus(suffix), campusMap);
+}
+
+function buildLocatedDraft(rawDraft, ticketType, family, located, { rawLocation, explicitLocation, explicitRegion }) {
+  const next = {
+    ...rawDraft,
+    ticketType,
+    systemName: located.systemName,
+  };
+  if (rawLocation && !explicitLocation && !explicitRegion) {
+    // 保留非法 location 交由 normalizeDraft 报 INVALID_LOCATION，避免被默认园区静默吞掉
+    next.location = rawLocation;
+  } else if (located.location) {
+    next.location = located.location;
+  } else if (family === "邮箱系统" || family === "文件管理系统" || (!explicitLocation && explicitRegion)) {
+    // 邮箱/文件系统或仅大区词（如「国内」）不透传给 normalizeFaultLocation
+    delete next.location;
+  } else if (explicitLocation) {
+    next.location = explicitLocation;
+  } else {
+    delete next.location;
+  }
+  if (located.locationSource) {
+    next.locationSource = located.locationSource;
+  }
+  return next;
+}
+
 /**
  * 预分诊与归一化入口（在 prepare 调 normalizeDraft 之前执行）：
  * 1. 模型已明确选出精确合法系统时，尊重其选择（便于确认卡一句纠偏）；
@@ -443,9 +496,15 @@ export function classifyDraft(rawDraft = {}, { systems, taxonomy, demandTypes = 
   const rawSystem = String(rawDraft?.systemName ?? "").trim();
   const rawLocation = String(rawDraft?.location ?? "").trim();
 
-  // 先解析显式 location（支持园区名、厂区别称及字母 A–F）
+  // 先解析显式 location（支持园区名、厂区别称、大区词及字母 A–F）
   const explicitLocation = sanitizeCampus(locationFromInput(rawLocation));
+  const explicitRegion = parseExplicitRegion(rawLocation, explicitLocation, campusMap);
   const textLoc = extractLocationFromText(text, compiled);
+  const profileCampus = sanitizeCampus(userProfile?.defaultCampus);
+  const profileRegion = sanitizeRegion(userProfile?.defaultRegion) || regionOfCampus(profileCampus, campusMap);
+  const hasProfile = Boolean(profileCampus || profileRegion);
+  const hasExplicitLocation = Boolean(explicitLocation || explicitRegion);
+  const hasTextLocation = Boolean(textLoc.campus || textLoc.region);
 
   // 1. 决定工单类型：尊重显式传入；未传时按「默认运维支持，仅识别权限申请 / IT 需求」推断
   let ticketType = rawType;
@@ -475,8 +534,55 @@ export function classifyDraft(rawDraft = {}, { systems, taxonomy, demandTypes = 
     ? resolveCanonicalSystemName(rawSystem, systems, compiled?.aliases)
     : "";
 
-  // 2a. 模型传了明确且存在于 systems.options 的非兜底系统 → 尊重模型选择（并补齐可能缺失的 locationSource）
+  // 2a. 模型传了明确且存在于 systems.options 的非兜底系统
+  // 对 4 类带地点系统做防猜兜底：地址默认来自员工 OA 人事画像，仅当用户显式传 location 或原文写明地点时才覆盖；
+  // 防止模型未收到用户地点就自行猜测括号园区（如把智园员工猜成大磡）而跳过人事默认园区。
   if (canonicalInputSystem && canonicalInputSystem !== "其他" && systems?.options?.has(canonicalInputSystem)) {
+    const locatedInput = splitLocatedSystem(canonicalInputSystem);
+    if (locatedInput) {
+      if (hasProfile && !hasExplicitLocation && !hasTextLocation) {
+        const located = resolveLocatedFamily({
+          family: locatedInput.family,
+          explicitLocation: "",
+          explicitRegion: "",
+          textLoc,
+          userProfile,
+          systems,
+          campusMap,
+        });
+        if (located.clarification) {
+          return { draft: { ...rawDraft, ticketType }, clarification: located.clarification, meta: { systemSource: "need_location" } };
+        }
+        return {
+          draft: buildLocatedDraft(rawDraft, ticketType, locatedInput.family, located, { rawLocation, explicitLocation, explicitRegion }),
+          clarification: null,
+          meta: { typeSource: rawType ? "model" : "classifier", systemSource: "located_profile_guard", locationSource: located.locationSource },
+        };
+      }
+      if (hasExplicitLocation || hasTextLocation) {
+        const located = resolveLocatedFamily({
+          family: locatedInput.family,
+          explicitLocation,
+          explicitRegion,
+          textLoc,
+          userProfile,
+          systems,
+          campusMap,
+        });
+        if (!located.clarification) {
+          return {
+            draft: buildLocatedDraft(rawDraft, ticketType, locatedInput.family, located, { rawLocation, explicitLocation, explicitRegion }),
+            clarification: null,
+            meta: { typeSource: rawType ? "model" : "classifier", systemSource: "located_family", locationSource: located.locationSource },
+          };
+        }
+        const targetRegion = explicitRegion || textLoc.region;
+        const suffixRegion = regionOfLocatedSuffix(locatedInput.suffix, campusMap);
+        if (hasProfile || (targetRegion && suffixRegion && targetRegion !== suffixRegion)) {
+          return { draft: { ...rawDraft, ticketType }, clarification: located.clarification, meta: { systemSource: "need_location" } };
+        }
+      }
+    }
     return {
       draft: {
         ...rawDraft,
@@ -493,9 +599,11 @@ export function classifyDraft(rawDraft = {}, { systems, taxonomy, demandTypes = 
     && !systems?.options?.has(canonicalInputSystem)
     && vietnamDesktopOptions(systems).length > 0;
   if (LOCATION_FAMILY_NAMES.has(canonicalInputSystem) || isLegacyVietnamDesktop) {
+    const family = isLegacyVietnamDesktop ? "电脑/打印机/网络问题" : canonicalInputSystem;
     const located = resolveLocatedFamily({
-      family: isLegacyVietnamDesktop ? "电脑/打印机/网络问题" : canonicalInputSystem,
+      family,
       explicitLocation,
+      explicitRegion,
       textLoc: isLegacyVietnamDesktop && !textLoc.region ? { ...textLoc, region: "越南" } : textLoc,
       userProfile,
       systems,
@@ -505,13 +613,7 @@ export function classifyDraft(rawDraft = {}, { systems, taxonomy, demandTypes = 
       return { draft: { ...rawDraft, ticketType }, clarification: located.clarification, meta: { systemSource: "need_location" } };
     }
     return {
-      draft: {
-        ...rawDraft,
-        ticketType,
-        systemName: located.systemName,
-        ...(located.location ? { location: explicitLocation || rawLocation || located.location } : {}),
-        ...(located.locationSource ? { locationSource: located.locationSource } : {}),
-      },
+      draft: buildLocatedDraft(rawDraft, ticketType, family, located, { rawLocation, explicitLocation, explicitRegion }),
       clarification: null,
       meta: { typeSource: rawType ? "model" : "classifier", systemSource: "located_family", locationSource: located.locationSource },
     };
@@ -526,6 +628,7 @@ export function classifyDraft(rawDraft = {}, { systems, taxonomy, demandTypes = 
         const located = resolveLocatedFamily({
           family: sysResult.family,
           explicitLocation,
+          explicitRegion,
           textLoc,
           userProfile,
           systems,
@@ -537,13 +640,7 @@ export function classifyDraft(rawDraft = {}, { systems, taxonomy, demandTypes = 
         // 仅当该系统对当前 ticketType 合法时才自动采用
         if (systems?.typeSystems?.get(ticketType)?.has(located.systemName)) {
           return {
-            draft: {
-              ...rawDraft,
-              ticketType,
-              systemName: located.systemName,
-              ...(located.location ? { location: explicitLocation || rawLocation || located.location } : {}),
-              ...(located.locationSource ? { locationSource: located.locationSource } : {}),
-            },
+            draft: buildLocatedDraft(rawDraft, ticketType, sysResult.family, located, { rawLocation, explicitLocation, explicitRegion }),
             clarification: null,
             meta: { typeSource: rawType ? "model" : "classifier", systemSource: `classifier:${sysResult.source}`, locationSource: located.locationSource },
           };
