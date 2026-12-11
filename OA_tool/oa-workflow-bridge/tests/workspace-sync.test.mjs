@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { loadSystems } from "../src/config.mjs";
+import { loadDemandTypes, loadSystems } from "../src/config.mjs";
 
 const AGENTS_URL = new URL("../../../openclaw/workspace/AGENTS.md", import.meta.url);
 
@@ -67,4 +67,13 @@ test("AGENTS.md 系统表的处理人姓名与 systems.json 的 names 一致", a
     if (cells.length < 2 || cells[0] === "所属系统" || /^-+$/.test(cells[0].replace(/\s/g, ""))) continue;
     assert.equal(names.get(cells[0]), cells[1], `${cells[0]} 处理人不一致`);
   }
+});
+
+test("AGENTS.md IT 需求类型清单与 demand-types.json 一致（含顺序与分单提醒）", async () => {
+  const [markdown, demandTypes] = await Promise.all([readFile(AGENTS_URL, "utf8"), loadDemandTypes()]);
+  const blockMatch = /IT 需求缺少必填项：\s*```text\r?\n([\s\S]*?)```/.exec(markdown);
+  assert.ok(blockMatch, "AGENTS.md 缺少 IT 需求追问模板");
+  const listed = [...blockMatch[1].matchAll(/^[A-Z]\.\s+(.+)$/gm)].map((m) => m[1].trim());
+  assert.deepEqual(listed, Object.keys(demandTypes), "AGENTS.md IT 需求类型列表与 demand-types.json 不一致");
+  assert.match(blockMatch[1], /多个流程需求请分多个工单提交/);
 });

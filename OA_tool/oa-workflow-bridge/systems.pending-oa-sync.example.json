@@ -1,5 +1,5 @@
 {
-  "_comment": "待从 OA 602 核对真实 optionId、handlers 与 xqlx1 枚举值后合并进 systems.json / demand-types.json，无需改插件代码。",
+  "_comment": "待从 OA 602 核对真实 optionId 与 handlers 后合并进 systems.json，无需改插件代码（xqlx1 需求类型枚举已同步至 demand-types.json）。",
   "systems_to_update_or_add": {
     "电脑/打印机/网络问题（越南A部）": {
       "optionId": 13,
@@ -38,8 +38,5 @@
       "names": "邓白石、白克勤、李金进",
       "types": ["运维支持", "IT需求"]
     }
-  },
-  "demand_types_to_add": {
-    "AI应用场景评估(需要提供业务使用量、ROI分析等数据)": "<填OA 602 xqlx1 枚举值，如 4>"
   }
 }

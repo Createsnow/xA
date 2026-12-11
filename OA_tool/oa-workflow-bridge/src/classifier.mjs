@@ -1,5 +1,5 @@
 import { DEFAULT_CAMPUS_MAP, mesSiteOfCampus, regionOfCampus, sanitizeCampus, sanitizeRegion } from "./identity/campus-map.mjs";
-import { locationFromInput } from "./mapping.mjs";
+import { DEFAULT_DEMAND_TYPES, locationFromInput } from "./mapping.mjs";
 
 const VIETNAMESE_CHAR_RE = /[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]/i;
 
@@ -361,7 +361,35 @@ const LOCATION_FAMILY_NAMES = new Set(["电脑/打印机/网络问题", "邮箱�
  * 2. 模型传了泛化系统大类、别称、半角括号或省略系统时，由泛用规则 + HRM 默认园区画像补全；
  * 3. 对明确缺系统/缺地点的高歧义短句返回 `clarification`，避免静默堆入「其他」。
  */
-export function classifyDraft(rawDraft = {}, { systems, taxonomy, userProfile = null, campusMap = DEFAULT_CAMPUS_MAP } = {}) {
+function demandFieldClarification({ missingDemandType, missingMonthlyHours, demandTypes }) {
+  const allowed = demandTypes && typeof demandTypes === "object" ? demandTypes : DEFAULT_DEMAND_TYPES;
+  const keys = Object.keys(allowed);
+  const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  const demandLines = keys.map((name, index) => (index < letters.length ? `${letters[index]}. ${name}` : `- ${name}`));
+  const notice = "> 注意：多个流程需求请分多个工单提交";
+
+  if (missingDemandType && missingMonthlyHours) {
+    return {
+      code: "NEED_DEMAND_FIELDS",
+      question: "这属于 IT 需求，请补充「需求类型」（回字母或名称）和「月节约工时」（小时，≥0 的数字，如 0 或 8）：",
+      options: [...demandLines, notice],
+    };
+  }
+  if (missingDemandType) {
+    return {
+      code: "NEED_DEMAND_FIELDS",
+      question: "请选择需求类型（回字母或名称）：",
+      options: [...demandLines, notice],
+    };
+  }
+  return {
+    code: "NEED_DEMAND_FIELDS",
+    question: "请补充月节约工时（小时，≥0 的数字，如 0 或 8）：",
+    options: [],
+  };
+}
+
+export function classifyDraft(rawDraft = {}, { systems, taxonomy, demandTypes = DEFAULT_DEMAND_TYPES, userProfile = null, campusMap = DEFAULT_CAMPUS_MAP } = {}) {
   const compiled = getCompiled(taxonomy);
   const text = String(rawDraft?.problemDescription ?? "").trim();
   const rawType = String(rawDraft?.ticketType ?? "").trim();
@@ -374,28 +402,25 @@ export function classifyDraft(rawDraft = {}, { systems, taxonomy, userProfile = 
 
   // 1. 决定工单类型：尊重显式传入；未传时按「默认运维支持，仅识别权限申请 / IT 需求」推断
   let ticketType = rawType;
-  let typeAutoInferred = false;
   if (!ticketType && compiled) {
     const inferred = inferTicketType(text, compiled);
     ticketType = inferred.ticketType;
-    typeAutoInferred = inferred.confidence !== "default";
   }
   if (!ticketType) ticketType = "运维支持";
 
-  // 如果模型漏传 ticketType 且插件高置信度判出 IT需求 但缺必填字段，先追问需求类型与月节约工时
-  if (typeAutoInferred && ticketType === "IT需求" && (!rawDraft?.demandType || rawDraft?.monthlyHours === undefined || rawDraft?.monthlyHours === "")) {
-    return {
-      draft: { ...rawDraft, ticketType },
-      clarification: {
-        code: "NEED_DEMAND_FIELDS",
-        question: "这属于 IT 需求，请再补充两项即可建单：",
-        options: [
-          "- 需求类型：流程新建 / 流程优化 / 数据处理 / 集成对接",
-          "- 月节约工时（小时，≥0 的数字，如 0 或 8）",
-        ],
-      },
-      meta: { typeSource: "classifier", systemSource: "pending" },
-    };
+  // IT 需求缺少需求类型或月节约工时时，先返回精准追问卡（无论类型由模型显式传入还是由插件推断）
+  if (ticketType === "IT需求") {
+    const missingDemandType = !String(rawDraft?.demandType ?? "").trim();
+    const missingMonthlyHours = rawDraft?.monthlyHours === undefined
+      || rawDraft?.monthlyHours === null
+      || rawDraft?.monthlyHours === "";
+    if (missingDemandType || missingMonthlyHours) {
+      return {
+        draft: { ...rawDraft, ticketType },
+        clarification: demandFieldClarification({ missingDemandType, missingMonthlyHours, demandTypes }),
+        meta: { typeSource: rawType ? "model" : "classifier", systemSource: "pending" },
+      };
+    }
   }
 
   // 2. 处理系统名：别称 & 标点归一化

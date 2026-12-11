@@ -16,6 +16,8 @@ function ticketLines({
   summary,
   ticketType,
   systemName,
+  demandType,
+  monthlyHours,
   handlerNames,
   location,
   locationSource,
@@ -27,10 +29,13 @@ function ticketLines({
   const locationText = location
     ? (locationSource === "profile" ? `${location}（默认，不对请直接回复园区名）` : location)
     : "";
+  const hasMonthlyHours = monthlyHours !== undefined && monthlyHours !== null && String(monthlyHours).trim() !== "";
   return [
     `💬 问题：${summary || ""}`,
     ticketType ? `📂 类型：${ticketType}` : "",
     systemName ? `🖥️ 系统：${systemName}` : "",
+    demandType ? `🏷️ 需求类型：${demandType}` : "",
+    hasMonthlyHours ? `⏱️ 月节约工时：${monthlyHours} 小时` : "",
     locationText ? `📍 地点：${locationText}` : "",
     includeHandler && handlerNames ? `👤 处理人：${handlerNames}` : "",
     attachments ? `📎 附件：${attachments}` : "",
@@ -70,11 +75,11 @@ export function otherSessionCard(card) {
   ].join("\n");
 }
 
-export function submittedCard({ summary, ticketType, systemName, location, imageCount, documentCount, requestId, handlerNames }) {
+export function submittedCard({ summary, ticketType, systemName, demandType, monthlyHours, location, imageCount, documentCount, requestId, handlerNames }) {
   return [
     "✅ **已提交到 OA**",
     "",
-    ...ticketLines({ summary, ticketType, systemName, location, imageCount, documentCount, includeHandler: false }),
+    ...ticketLines({ summary, ticketType, systemName, demandType, monthlyHours, location, imageCount, documentCount, includeHandler: false }),
     /^\d+$/.test(String(requestId || "")) ? `🎫 工单号：${requestId}` : "",
     handlerNames ? `👤 处理人：${handlerNames}` : "",
   ].filter((line, index) => line || index === 1).join("\n");

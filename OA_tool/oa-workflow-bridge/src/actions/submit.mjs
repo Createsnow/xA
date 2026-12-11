@@ -133,6 +133,8 @@ async function createInOa({ store, stateDir, logger, deps, config, params }, tic
     summary: ticket.draft?.summary || null,
     ticketType: ticket.draft?.ticketType || ticket.ticketType || null,
     systemName: ticket.draft?.systemName || ticket.systemName || null,
+    ...(ticket.draft?.demandType ? { demandType: ticket.draft.demandType } : {}),
+    ...(ticket.draft?.monthlyHours !== undefined && ticket.draft?.monthlyHours !== "" ? { monthlyHours: ticket.draft.monthlyHours } : {}),
     location: pendingFaultLocation(ticket) || null,
     ...attachmentSummary,
   };

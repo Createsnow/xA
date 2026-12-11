@@ -107,7 +107,7 @@ const PARAMETERS = {
         impactScope: { type: "string", description: "可选。员工没说就不要传。" },
         occurredAt: { type: "string", description: "可选。员工没说就不要传。" },
         attemptedMeasures: { type: "string", description: "可选。员工没说就不要传。" },
-        demandType: { type: "string", description: "仅 IT 需求必填（流程新建 / 流程优化 / 数据处理 / 集成对接等 OA 枚举）。" },
+        demandType: { type: "string", description: "仅 IT 需求必填：OA流程新建 / OA流程优化 / ERP流程新建/优化 / 数据处理 / 集成对接 / 功能优化 / 硬件相关需求 / AI应用场景评估(需要提供业务使用量、ROI分析等数据)，也支持按字母 A–H 传入。多个流程需求请分多个工单提交。" },
         monthlyHours: { type: "number", minimum: 0, description: "仅 IT 需求必填，月节约工时，≥0。" },
       },
       required: ["problemDescription"],

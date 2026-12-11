@@ -68,7 +68,7 @@ Header：`token`、`appid`、`userid` = RSA(**申请人**人员 id，与 `xqsqr`
 | `xqsqbm` / `gw` / `bgdd` | 部门 / 岗位 / 办公地点资源 id | 是 | 提交前 `getHrmSimpleInfo`（接口建单不触发表单联动，必须自己填） |
 | `sqlx` | 申请类型：`0` 运维支持、`1` 权限申请、`2` IT 需求 | 是 | 模型给类型，插件转码 |
 | `wtlx` / `szxt` / `szxtxq` | 所属系统选项 id，分别对应三种申请类型 | 按类型三选一 | `systems.json` 的 `optionId` |
-| `xqlx1` | 需求类型：`0` 流程新建、`1` 流程优化、`2` 数据处理、`3` 集成对接 | IT 需求 | 模型 |
+| `xqlx1` | 需求类型（见 `demand-types.json`）：`0` OA流程新建、`1` OA流程优化、`5` ERP流程新建/优化、`2` 数据处理、`3` 集成对接、`4` 功能优化、`6` 硬件相关需求、`7` AI应用场景评估(需要提供业务使用量、ROI分析等数据) | IT 需求 | 模型给名称或字母 A–H，插件转码 |
 | `yjygsh` | 月节约工时 | IT 需求 | 模型 |
 | `wtxqmskftp` | 问题描述，HTML 渲染 | 是 | 员工原文（转义、换行写 `<br/>`）+ 影响范围 / 发生时间 / 已尝试措施 / 最终补充；图片以 `<img src="data:image/…;base64,…">` 内嵌（小图原样无损直通，超预算大图按像素预算区域平均缩放并压成 JPEG）。不写内部工单号 |
 | `clry` | 处理人人员 id，多人逗号分隔 | 是 | `systems.json` 的 `handlers` |

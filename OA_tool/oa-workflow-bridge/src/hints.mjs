@@ -41,7 +41,7 @@ const HINT_BY_CODE = {
   SYSTEM_UNMAPPED: "这个系统还不能提交到 OA，请联系管理员。",
   INVALID_LOCATION: "故障地点只能是智园、大磡、深汕、越南（含A/B/C/D部）、光明或泗洪。",
   LOCATION_MISMATCH: "故障地点和所选系统不一致，请重新确认地点。",
-  INVALID_DEMAND_TYPE: "IT 需求类型无效，请确认是流程新建、流程优化、数据处理还是集成对接。",
+  INVALID_DEMAND_TYPE: "IT 需求类型无效，请确认是 OA流程新建、OA流程优化、ERP流程新建/优化、数据处理、集成对接、功能优化、硬件相关需求还是 AI应用场景评估(需要提供业务使用量、ROI分析等数据)。",
   NEED_LOCATION: "请补充故障所在园区或厂区。",
   NEED_SYSTEM_CLARIFICATION: "请确认属于哪个系统的问题。",
   NEED_DEMAND_FIELDS: "这属于 IT 需求，请补充需求类型和月节约工时（≥0）。",

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { classifyDraft, normalizeSystemPunctuation, resolveCanonicalSystemName } from "../src/classifier.mjs";
-import { loadSystems, loadTaxonomy } from "../src/config.mjs";
+import { loadDemandTypes, loadSystems, loadTaxonomy } from "../src/config.mjs";
 import { createOAWorkflowToolFactory } from "../src/tool.mjs";
 import { createTestStore } from "./helpers.mjs";
 
@@ -35,16 +35,40 @@ test("三类精准识别：IT 需求即使背景包含故障词也不误判为�
     "ERP系统需要新增一个成品仓库和对应的库位",
   ];
   for (const problemDescription of cases) {
-    const res = classifyDraft({ problemDescription, demandType: "流程优化", monthlyHours: 8 }, { systems, taxonomy });
+    const res = classifyDraft({ problemDescription, demandType: "OA流程优化", monthlyHours: 8 }, { systems, taxonomy });
     assert.equal(res.draft.ticketType, "IT需求", `期望IT需求: ${problemDescription}`);
   }
 });
 
-test("三类精准识别：IT 需求缺必填项时主动返回 NEED_DEMAND_FIELDS 追问", async () => {
-  const [systems, taxonomy] = await Promise.all([loadSystems(), loadTaxonomy()]);
-  const res = classifyDraft({ problemDescription: "OA报销流程希望新增一个成本中心字段" }, { systems, taxonomy });
-  assert.equal(res.draft.ticketType, "IT需求");
-  assert.equal(res.clarification?.code, "NEED_DEMAND_FIELDS");
+test("三类精准识别：IT 需求缺必填项时主动返回 8 项 NEED_DEMAND_FIELDS 追问（含显式 ticketType 与单缺场景）", async () => {
+  const [systems, taxonomy, demandTypes] = await Promise.all([loadSystems(), loadTaxonomy(), loadDemandTypes()]);
+  const inferred = classifyDraft(
+    { problemDescription: "OA报销流程希望新增一个成本中心字段" },
+    { systems, taxonomy, demandTypes },
+  );
+  assert.equal(inferred.draft.ticketType, "IT需求");
+  assert.equal(inferred.clarification?.code, "NEED_DEMAND_FIELDS");
+  assert.ok(inferred.clarification.options.some((line) => line.includes("A. OA流程新建")));
+  assert.ok(inferred.clarification.options.some((line) => line.includes("C. ERP流程新建/优化")));
+  assert.ok(inferred.clarification.options.some((line) => line.includes("F. 功能优化")));
+  assert.ok(inferred.clarification.options.some((line) => line.includes("G. 硬件相关需求")));
+  assert.ok(inferred.clarification.options.some((line) => line.includes("H. AI应用场景评估(需要提供业务使用量、ROI分析等数据)")));
+  assert.ok(inferred.clarification.options.some((line) => line.includes("多个流程需求请分多个工单提交")));
+
+  const explicitType = classifyDraft(
+    { ticketType: "IT需求", problemDescription: "想加一个新硬件需求" },
+    { systems, taxonomy, demandTypes },
+  );
+  assert.equal(explicitType.clarification?.code, "NEED_DEMAND_FIELDS");
+  assert.match(explicitType.clarification.question, /需求类型.*月节约工时/);
+
+  const onlyMissingHours = classifyDraft(
+    { ticketType: "IT需求", demandType: "硬件相关需求", problemDescription: "申请新增一台扫码枪用于产线" },
+    { systems, taxonomy, demandTypes },
+  );
+  assert.equal(onlyMissingHours.clarification?.code, "NEED_DEMAND_FIELDS");
+  assert.match(onlyMissingHours.clarification.question, /月节约工时/);
+  assert.deepEqual(onlyMissingHours.clarification.options, []);
 });
 
 test("三类精准识别：权限申请（新账号/权限增减/审批人变更），与密码重置/解锁严格区分", async () => {
@@ -245,4 +269,70 @@ test("端到端 prepare：HRM 默认园区自动补全在确认卡标注「默�
   assert.match(prepared.replyZh, /📂 类型：运维支持/);
   assert.match(prepared.replyZh, /🖥️ 系统：电脑\/打印机\/网络问题（智园）/);
   assert.match(prepared.replyZh, /👤 处理人：郑鹏程/);
+});
+
+test("端到端 prepare：IT 需求确认卡展示需求类型与月节约工时，且字母 C 映射到 ERP流程新建/优化 (ID 5)", async (t) => {
+  const stateDir = await mkdtemp(path.join(os.tmpdir(), "xa-oa-demand-card-"));
+  t.after(() => rm(stateDir, { recursive: true, force: true }));
+  await mkdir(path.join(stateDir, "media", "inbound"), { recursive: true });
+  let capturedPayload = null;
+  const factory = createOAWorkflowToolFactory({
+    stateDir,
+    stateStore: createTestStore(),
+    dependencies: {
+      loadConfig: async () => ({
+        active: true,
+        baseUrl: "https://adtekoa.com",
+        workflowId: 602,
+        isnextflow: "0",
+        attachmentFieldName: "scfj",
+        pendingTtlHours: 24,
+        maxAttachmentBytes: 1024 * 1024,
+        maxTotalAttachmentBytes: 2 * 1024 * 1024,
+        inboxTtlMinutes: 30,
+        identity: { adapter: "on" },
+      }),
+      identityAdapter: {
+        resolve: async () => ({
+          mappingCode: "map-demand-1",
+          oaUserId: "30002",
+          defaultCampus: "智园",
+          defaultRegion: "国内",
+        }),
+      },
+      lookupRequesterProfile: async () => ({ departmentId: "714", jobTitleId: "636", locationId: "3" }),
+      clientFactory: () => ({
+        createRequest: async (payload) => {
+          capturedPayload = payload;
+          return { requestId: "1700002" };
+        },
+      }),
+    },
+  });
+  const ctx = { messageChannel: "wecom", requesterSenderId: "wecom-user-demand", sessionKey: "wecom:direct:d1", sessionId: "sess-d1" };
+  const prepared = parse(await factory(ctx).execute("call-1", {
+    action: "prepare",
+    draft: {
+      ticketType: "IT需求",
+      systemName: "ERP（金蝶）系统",
+      demandType: "C",
+      monthlyHours: 6,
+      problemDescription: "希望优化ERP采购审批流程，减少重复核对",
+    },
+  }));
+  assert.equal(prepared.code, "AWAITING_CONFIRMATION");
+  assert.equal(prepared.summary.demandType, "ERP流程新建/优化");
+  assert.equal(prepared.summary.monthlyHours, "6");
+  assert.match(prepared.replyZh, /🏷️ 需求类型：ERP流程新建\/优化/);
+  assert.match(prepared.replyZh, /⏱️ 月节约工时：6 小时/);
+
+  const submitted = parse(await factory(ctx).execute("call-2", {
+    action: "submit_confirmed",
+    confirmationId: prepared.confirmationId,
+  }));
+  assert.equal(submitted.code, "SUBMITTED");
+  assert.equal(capturedPayload.mainData.find((f) => f.fieldName === "xqlx1")?.fieldValue, "5");
+  assert.equal(capturedPayload.mainData.find((f) => f.fieldName === "yjygsh")?.fieldValue, "6");
+  assert.match(submitted.replyZh, /🏷️ 需求类型：ERP流程新建\/优化/);
+  assert.match(submitted.replyZh, /⏱️ 月节约工时：6 小时/);
 });

@@ -46,7 +46,7 @@ OA 桥接插件 `oa-workflow-bridge`（工具 `oa_workflow`）的唯一正文：
 | `src/identity/` | 企微与人事点查、`oa_identity` 缓存 |
 | `src/inbound-media.mjs` / `src/attachments.mjs` / `src/image-embed.mjs` / `src/image-embed-worker.mjs` | 找出 inbound 路径、落盘 / 搬运附件、`worker_threads` 异步图片压缩 / 文档 base64 |
 | `src/hints.mjs` | 没有专门卡片时的员工短句（`hintZh`，也作 `replyZh` 兜底） |
-| `systems.json` | 所属系统 → OA 选项 ID、处理人 id、处理人姓名、允许的工单类型（唯一维护处） |
+| `systems.json` / `demand-types.json` | 所属系统 → OA 选项 ID、处理人 id、处理人姓名、允许的工单类型；`demand-types.json` 维护 IT 需求类型 `xqlx1` 枚举映射（唯一维护处） |
 | `sql/` | `schema.sql` 建表语句独立副本（与 `src/db.mjs` 一致，测试校验） |
 | `scripts/` | `readonly-preflight.mjs` 只读预检、`stats.mjs` 使用统计、`reconcile.mjs` 与 OA 对账、`manual-resolve.mjs` 身份排查 |
 
@@ -219,7 +219,7 @@ Schema `additionalProperties: false`。可信上下文必须是：`messageChanne
 
 ### 6.1 `prepare`
 
-`draft` 必填 `problemDescription`（≤6000，只抄员工文字）。问题预览由插件截取（全文 ≤20 字原样，否则到第一个句读或硬截 20 字加「...」），模型不传。`ticketType` / `systemName` 命中才传，未命中按 3.1 兜底。电脑类传 `location`：园区名或员工回的字母 `A`–`F`（A 智园、B 大磡、C 深汕、D 越南、E 光明、F 泗洪）。IT 需求另要 `demandType`、`monthlyHours`。可选 `impactScope` / `occurredAt` / `attemptedMeasures`。内部幂等号 `IT-YYYYMMDD-HHMMSS-XXXX` 由插件按 `WeComReceivedAt`（Asia/Bangkok）+ `message_id` 生成。
+`draft` 必填 `problemDescription`（≤6000，只抄员工文字）。问题预览由插件截取（全文 ≤20 字原样，否则到第一个句读或硬截 20 字加「...」），模型不传。`ticketType` / `systemName` 命中才传，未命中按 3.1 兜底。电脑类传 `location`：园区名或员工回的字母 `A`–`F`（A 智园、B 大磡、C 深汕、D 越南、E 光明、F 泗洪）。IT 需求另要 `demandType`（见 `demand-types.json` 的 8 项枚举，支持字母 A–H；多个流程需求须分单提交）、`monthlyHours`（≥0）。可选 `impactScope` / `occurredAt` / `attemptedMeasures`。内部幂等号 `IT-YYYYMMDD-HHMMSS-XXXX` 由插件按 `WeComReceivedAt`（Asia/Bangkok）+ `message_id` 生成。
 
 - 此人已有待确认单：作废并替换（见 2.6）。同一条消息重复 prepare 静默替换。提交中 / 待对账的单挡住新单（`RECONCILIATION_REQUIRED`）。
 - `submitNow: true`：员工原话已要求直接提交时，建单后立刻提交，回执就是提交结果。

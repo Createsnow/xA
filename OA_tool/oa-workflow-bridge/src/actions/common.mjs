@@ -33,6 +33,8 @@ export function cardFields(ticket) {
     summary: ticket?.draft?.summary || null,
     ticketType: ticket?.draft?.ticketType || ticket?.ticketType || null,
     systemName: ticket?.draft?.systemName || ticket?.systemName || null,
+    demandType: ticket?.draft?.demandType || "",
+    monthlyHours: ticket?.draft?.monthlyHours ?? "",
     handlerNames: ticket?.draft?.handlerNames || "",
     location: pendingFaultLocation(ticket) || null,
     locationSource: ticket?.draft?.locationSource || "",

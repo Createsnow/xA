@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { loadSystems } from "../src/config.mjs";
+import { loadDemandTypes, loadSystems } from "../src/config.mjs";
 import { allocateExternalTicketId, buildCreatePayload, normalizeDraft, pendingFaultLocation, summarize } from "../src/mapping.mjs";
 
 function oaConfig(overrides = {}) {
@@ -91,7 +91,7 @@ test("IT需求必须包含需求类型和月节约工时", () => {
     systemName: "OA系统",
     summary: "流程优化",
     problemDescription: "希望减少重复录入。",
-    demandType: "流程优化",
+    demandType: "OA流程优化",
     monthlyHours: 12.5,
   }, SYSTEMS);
   const payload = buildCreatePayload({
@@ -104,6 +104,29 @@ test("IT需求必须包含需求类型和月节约工时", () => {
     { fieldName: "xqlx1", fieldValue: "1" },
     { fieldName: "yjygsh", fieldValue: "12.5" },
   ]);
+
+  assert.throws(
+    () => normalizeDraft({
+      externalTicketId: "IT-20260805-120001-CD35",
+      ticketType: "IT需求",
+      systemName: "OA系统",
+      problemDescription: "希望减少重复录入。",
+      demandType: "OA流程优化",
+      monthlyHours: "",
+    }, SYSTEMS),
+    (error) => error.code === "INVALID_MONTHLY_HOURS",
+  );
+  assert.throws(
+    () => normalizeDraft({
+      externalTicketId: "IT-20260805-120001-CD36",
+      ticketType: "IT需求",
+      systemName: "OA系统",
+      problemDescription: "希望减少重复录入。",
+      demandType: "OA流程优化",
+      monthlyHours: null,
+    }, SYSTEMS),
+    (error) => error.code === "INVALID_MONTHLY_HOURS",
+  );
 });
 
 test("有文档附件但未确认OA附件字段时拒绝生成请求", () => {
@@ -145,7 +168,7 @@ test("拒绝当前工单类型不允许的所属系统", () => {
       systemName: "邮箱系统（国内）",
       summary: "邮箱改造",
       problemDescription: "希望改造邮箱流程。",
-      demandType: "流程优化",
+      demandType: "OA流程优化",
       monthlyHours: 1,
     }, SYSTEMS),
     /not allowed for this ticket type/,
@@ -602,6 +625,91 @@ test("地点兼容越南A-D部、宿迁别名与扩展 demandTypes", async () =>
     demandType: "AI应用",
     monthlyHours: 10,
     problemDescription: "申请AI应用场景评估",
-  }, { ...loaded, demandTypes: { "流程新建": "0", "AI应用": "4" } });
-  assert.equal(aiDraft.demandTypeValue, "4");
+  }, { ...loaded, demandTypes: { "OA流程新建": "0", "AI应用": "7" } });
+  assert.equal(aiDraft.demandTypeValue, "7");
+});
+
+test("demand-types.json 8项真实 OA xqlx1 枚举映射与字母/全角/简称兼容", async () => {
+  const [loaded, demandTypes] = await Promise.all([loadSystems(), loadDemandTypes()]);
+  const expected = [
+    ["OA流程新建", "0"],
+    ["OA流程优化", "1"],
+    ["ERP流程新建/优化", "5"],
+    ["数据处理", "2"],
+    ["集成对接", "3"],
+    ["功能优化", "4"],
+    ["硬件相关需求", "6"],
+    ["AI应用场景评估(需要提供业务使用量、ROI分析等数据)", "7"],
+  ];
+  assert.deepEqual(Object.entries(demandTypes), expected);
+
+  for (const [name, value] of expected) {
+    const draft = normalizeDraft({
+      externalTicketId: "IT-20261211-100000-DM01",
+      ticketType: "IT需求",
+      systemName: "OA系统",
+      demandType: name,
+      monthlyHours: 4,
+      problemDescription: `测试 ${name}`,
+    }, { ...loaded, demandTypes });
+    assert.equal(draft.demandType, name);
+    assert.equal(draft.demandTypeValue, value);
+  }
+
+  // 字母、带前缀、全角括号、斜杠空格、简称均归一化到标准名与真实 OA ID
+  const byLetter = normalizeDraft({
+    externalTicketId: "IT-20261211-100001-DM02",
+    ticketType: "IT需求",
+    systemName: "ERP（金蝶）系统",
+    demandType: "c",
+    monthlyHours: 6,
+    problemDescription: "ERP采购审批流优化",
+  }, { ...loaded, demandTypes });
+  assert.equal(byLetter.demandType, "ERP流程新建/优化");
+  assert.equal(byLetter.demandTypeValue, "5");
+
+  const bySpacedSlash = normalizeDraft({
+    externalTicketId: "IT-20261211-100002-DM03",
+    ticketType: "IT需求",
+    systemName: "ERP（金蝶）系统",
+    demandType: "ERP流程新建 / 优化",
+    monthlyHours: 6,
+    problemDescription: "ERP采购审批流优化",
+  }, { ...loaded, demandTypes });
+  assert.equal(bySpacedSlash.demandType, "ERP流程新建/优化");
+  assert.equal(bySpacedSlash.demandTypeValue, "5");
+
+  const byFullWidth = normalizeDraft({
+    externalTicketId: "IT-20261211-100003-DM04",
+    ticketType: "IT需求",
+    systemName: "其他",
+    demandType: "AI应用场景评估（需要提供业务使用量、ROI分析等数据）",
+    monthlyHours: 20,
+    problemDescription: "AI 场景评估",
+  }, { ...loaded, demandTypes });
+  assert.equal(byFullWidth.demandType, "AI应用场景评估(需要提供业务使用量、ROI分析等数据)");
+  assert.equal(byFullWidth.demandTypeValue, "7");
+
+  const byShortName = normalizeDraft({
+    externalTicketId: "IT-20261211-100004-DM05",
+    ticketType: "IT需求",
+    systemName: "其他",
+    demandType: "H. AI应用场景评估",
+    monthlyHours: 0,
+    problemDescription: "AI 场景评估",
+  }, { ...loaded, demandTypes });
+  assert.equal(byShortName.demandType, "AI应用场景评估(需要提供业务使用量、ROI分析等数据)");
+  assert.equal(byShortName.demandTypeValue, "7");
+
+  assert.throws(
+    () => normalizeDraft({
+      externalTicketId: "IT-20261211-100005-DM06",
+      ticketType: "IT需求",
+      systemName: "OA系统",
+      demandType: "未知需求类型",
+      monthlyHours: 1,
+      problemDescription: "测试未知类型",
+    }, { ...loaded, demandTypes }),
+    (error) => error.code === "INVALID_DEMAND_TYPE",
+  );
 });

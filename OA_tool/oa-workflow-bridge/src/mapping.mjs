@@ -24,11 +24,61 @@ const TICKET_TYPES = Object.freeze({
 });
 
 export const DEFAULT_DEMAND_TYPES = Object.freeze({
-  "流程新建": "0",
-  "流程优化": "1",
+  "OA流程新建": "0",
+  "OA流程优化": "1",
+  "ERP流程新建/优化": "5",
   "数据处理": "2",
   "集成对接": "3",
+  "功能优化": "4",
+  "硬件相关需求": "6",
+  "AI应用场景评估(需要提供业务使用量、ROI分析等数据)": "7",
 });
+
+function normalizeDemandKey(text) {
+  return String(text ?? "")
+    .trim()
+    .replace(/（/g, "(")
+    .replace(/）/g, ")")
+    .replace(/\s*\/\s*/g, "/")
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+}
+
+/**
+ * 将模型或员工传入的需求类型归一化到 demandTypes 中的标准键名：
+ * - 精确匹配；
+ * - 按字母（A–Z）或「A. OA流程新建」匹配展示顺序；
+ * - 兼容全/半角括号与斜杠前后空白；
+ * - 兼容省略括号说明的唯一简称（如「AI应用场景评估」）。
+ */
+export function lookupCanonicalDemandType(rawValue, allowedDemands = DEFAULT_DEMAND_TYPES) {
+  const trimmed = String(rawValue ?? "").trim();
+  if (!trimmed || !allowedDemands || typeof allowedDemands !== "object") return trimmed;
+  if (Object.prototype.hasOwnProperty.call(allowedDemands, trimmed)) return trimmed;
+
+  const keys = Object.keys(allowedDemands);
+  const singleLetter = /^[A-Z]$/i.exec(trimmed);
+  if (singleLetter) {
+    const idx = singleLetter[0].toUpperCase().charCodeAt(0) - 65;
+    if (idx >= 0 && idx < keys.length) return keys[idx];
+  }
+  const letterPrefix = /^([A-Z])[.、\s]+(.+)$/i.exec(trimmed);
+  if (letterPrefix) {
+    const rest = letterPrefix[2].trim();
+    const resolvedRest = lookupCanonicalDemandType(rest, allowedDemands);
+    if (Object.prototype.hasOwnProperty.call(allowedDemands, resolvedRest)) return resolvedRest;
+    const idx = letterPrefix[1].toUpperCase().charCodeAt(0) - 65;
+    if (idx >= 0 && idx < keys.length) return keys[idx];
+  }
+
+  const norm = normalizeDemandKey(trimmed);
+  for (const key of keys) {
+    if (normalizeDemandKey(key) === norm) return key;
+  }
+  const baseMatches = keys.filter((key) => normalizeDemandKey(key.replace(/[（(][^）)]*[）)]\s*$/, "")) === norm);
+  if (baseMatches.length === 1) return baseMatches[0];
+  return trimmed;
+}
 
 /** 员工选择的故障园区。支持国内五园与越南（含分拆后的 A/B/C/D 部）。 */
 export const FAULT_LOCATIONS = Object.freeze([
@@ -280,10 +330,18 @@ export function normalizeDraft(raw, { options, typeSystems, handlers, names, dem
   normalized.summary = summarize(normalized.problemDescription);
   if (ticketType === "IT需求") {
     const allowedDemands = demandTypes && typeof demandTypes === "object" ? demandTypes : DEFAULT_DEMAND_TYPES;
-    normalized.demandType = requireText(raw?.demandType, "demandType", 48);
-    normalized.demandTypeValue = allowedDemands[normalized.demandType];
+    const candidateDemand = requireText(raw?.demandType, "demandType", 80);
+    const canonicalDemand = lookupCanonicalDemandType(candidateDemand, allowedDemands);
+    normalized.demandType = canonicalDemand;
+    normalized.demandTypeValue = Object.prototype.hasOwnProperty.call(allowedDemands, canonicalDemand)
+      ? String(allowedDemands[canonicalDemand])
+      : undefined;
     if (normalized.demandTypeValue === undefined) fail("INVALID_DEMAND_TYPE", "Unsupported demand type");
-    const hours = Number(raw?.monthlyHours);
+    const hoursRaw = raw?.monthlyHours;
+    if (hoursRaw === "" || hoursRaw === null || hoursRaw === undefined || typeof hoursRaw === "boolean") {
+      fail("INVALID_MONTHLY_HOURS", "monthlyHours must be a non-negative number");
+    }
+    const hours = Number(hoursRaw);
     if (!Number.isFinite(hours) || hours < 0 || hours > 100000) fail("INVALID_MONTHLY_HOURS", "monthlyHours must be a non-negative number");
     normalized.monthlyHours = String(hours);
   }

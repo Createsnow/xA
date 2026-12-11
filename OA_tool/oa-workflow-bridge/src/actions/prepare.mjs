@@ -103,6 +103,7 @@ export async function prepare(env) {
   const classified = classifyDraft(params.draft || {}, {
     systems,
     taxonomy,
+    demandTypes: demandTypes || DEFAULT_DEMAND_TYPES,
     userProfile: identity,
     campusMap: campusMap || undefined,
   });
@@ -184,6 +185,8 @@ export async function prepare(env) {
     summary: draft.summary,
     ticketType: draft.ticketType,
     systemName: draft.systemName,
+    demandType: draft.demandType || "",
+    monthlyHours: draft.monthlyHours || "",
     handlerNames: draft.handlerNames,
     location: draft.location,
     locationSource: draft.locationSource,
@@ -213,6 +216,8 @@ export async function prepare(env) {
       externalTicketId: draft.externalTicketId,
       ticketType: draft.ticketType,
       systemName: draft.systemName,
+      ...(draft.demandType ? { demandType: draft.demandType } : {}),
+      ...(draft.monthlyHours !== "" ? { monthlyHours: draft.monthlyHours } : {}),
       handlerNames: draft.handlerNames || "",
       location: draft.location || null,
       locationSource: draft.locationSource || null,
