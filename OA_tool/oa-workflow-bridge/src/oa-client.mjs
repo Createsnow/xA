@@ -271,12 +271,13 @@ export class OAClient {
   }
 
   /**
-   * 撤回已提交的流程（withdrawRequest），员工「撤回 / 撤销工单」用。流程退回申请人，不删除。
-   * Header userid = 申请人（按申请人的流程权限撤回）；接口文档里参数都是 String。
-   * isremind：是否提醒（"1" 提醒 / "0" 不提醒）；remark：撤回意见。
-   * 只有网络中断 / 5xx / SYSTEM_INNER_ERROR 标 ambiguous，调用方据此提示「结果不确定」。
+   * 撤回（强制收回）已提交的流程（doForceDrawBack），员工「撤回 / 撤销工单」用。流程退回申请人待办，不删除。
+   * Header userid = 申请人（不传 otherParams.ismonitor，默认按申请人的流程权限收回）；
+   * OA 流程 602（现网活动版本 647）启用的是「强制收回」而非「流程撤回（withdrawRequest）」。
+   * 若 OA 在 SYSTEM_INNER_ERROR 的 errMsg 中返回 result=noright，归类为 NO_PERMISSION（明确拒绝，非结果不明）；
+   * 只有网络中断 / 5xx / 其它 SYSTEM_INNER_ERROR 标 ambiguous，调用方据此提示「结果不确定」。
    */
-  async withdrawRequest(requestId, { operatorUserId, remark = "", remind = true } = {}) {
+  async withdrawRequest(requestId, { operatorUserId } = {}) {
     const id = String(requestId ?? "").trim();
     if (!/^\d{1,18}$/.test(id)) {
       throw new OAClientError("OA request ID is invalid", { code: "INVALID_REQUEST_ID" });
@@ -285,20 +286,24 @@ export class OAClient {
     if (!/^\d{1,18}$/.test(headerUserId)) {
       throw new OAClientError("OA operator user ID is invalid", { code: "INVALID_CONFIGURATION" });
     }
-    const body = { requestId: id, isremind: remind ? "1" : "0" };
-    const text = String(remark || "").trim();
-    if (text) body.remark = text.slice(0, 200);
-    const result = await this.authenticatedRequest("/api/workflow/paService/withdrawRequest", {
+    const body = { requestId: id };
+    const result = await this.authenticatedRequest("/api/workflow/paService/doForceDrawBack", {
       body,
       ambiguousOnServerError: true,
       headerUserId,
     });
     if (result?.code !== "SUCCESS") {
-      const code = typeof result?.code === "string" && result.code ? result.code : "OA_WITHDRAW_REJECTED";
+      const rawCode = typeof result?.code === "string" && result.code ? result.code : "OA_WITHDRAW_REJECTED";
+      const errMsg = result?.errMsg ?? result?.msg ?? result?.message ?? null;
+      const errResult = typeof errMsg === "object" && errMsg !== null
+        ? String(errMsg.result ?? "").trim().toLowerCase()
+        : "";
+      const code = rawCode === "SYSTEM_INNER_ERROR" && errResult === "noright" ? "NO_PERMISSION" : rawCode;
       console.log(`[OA_WITHDRAW_REJECTED] ${JSON.stringify(redactPayload({
         code,
+        ...(code !== rawCode ? { rawCode } : {}),
         requestId: id,
-        errMsg: result?.errMsg ?? result?.msg ?? result?.message ?? null,
+        errMsg,
       }))}`);
       throw new OAClientError("OA rejected the request withdrawal", {
         code,

@@ -26,7 +26,7 @@ OA 桥接插件 `oa-workflow-bridge`（工具 `oa_workflow`）的唯一正文：
            ├── src/identity/   企微 user/get → 工号 → getHrmUserInfoWithPage → OA 人员 id
            ├── MySQL           oa_ticket / oa_inbox / oa_identity
            ├── 本机 staging     {OPENCLAW_STATE_DIR}/oa-workflow-bridge/staging/
-           └── Ecology         applytoken → getHrmSimpleInfo → doCreateRequest（流程 602）；撤回走 withdrawRequest
+           └── Ecology         applytoken → getHrmSimpleInfo → doCreateRequest（流程 602）；撤回走 doForceDrawBack
 ```
 
 模型只整理文字（类型、系统、描述）；身份、确认态、幂等、附件、处理人、建单都由插件做。员工可见「已建单」只认 `SUBMITTED` + 数字 `requestId`。
@@ -215,7 +215,7 @@ Schema `additionalProperties: false`。可信上下文必须是：`messageChanne
 | `submit_confirmed` | `active=false` 不写；否则标 `submitting`，结果写 `submitted` / `failed` / `unknown` | `getHrmSimpleInfo` → `doCreateRequest` |
 | `status` | 只在发现到期单时记 `expired` | 否 |
 | `cancel` | 记 `cancelled`，删附件 | 否 |
-| `withdraw` | OA 撤回成功才记 `withdrawn`；失败不改 | `withdrawRequest` |
+| `withdraw` | OA 撤回成功才记 `withdrawn`；失败不改 | `doForceDrawBack` |
 
 ### 6.1 `prepare`
 
@@ -262,7 +262,7 @@ Schema `additionalProperties: false`。可信上下文必须是：`messageChanne
 
 ### 6.4.1 `withdraw`（撤回已提交的工单）
 
-员工要撤回（撤销）已经提交到 OA 的单时调用，走 Ecology「流程撤回」`POST /api/workflow/paService/withdrawRequest`（见《Ecology 流程创建 API 说明》第 5 节）：流程退回申请人待办，**不删除**，员工可在 OA 里改了重提或自行删除。只在 `oa_ticket` 里找**本人**（`sender_code`）`status=submitted` 的单，别人的单号、没经小A提交的单号一律 `WITHDRAW_NOT_FOUND`，所以模型传错号也撤不了别人的单。
+员工要撤回（撤销）已经提交到 OA 的单时调用，走 Ecology「强制收回」`POST /api/workflow/paService/doForceDrawBack`（见《Ecology 流程创建 API 说明》第 5 节）：流程退回申请人待办，**不删除**，员工可在 OA 里改了重提或自行删除。只在 `oa_ticket` 里找**本人**（`sender_code`）`status=submitted` 的单，别人的单号、没经小A提交的单号一律 `WITHDRAW_NOT_FOUND`，所以模型传错号也撤不了别人的单。
 
 | 情况 | 回执 | 写库 / 调 OA |
 | --- | --- | --- |
@@ -281,9 +281,9 @@ Schema `additionalProperties: false`。可信上下文必须是：`messageChanne
 | 结果不明（网络中断、`HTTP_5xx`、`SYSTEM_INNER_ERROR`、非 JSON） | `WITHDRAW_OUTCOME_UNKNOWN`，请员工先到 OA 看单子是否已回到自己待办，没有就再说一次「撤回」 | 不改 |
 | 其它拒绝（`PARAM_ERROR`、`USER_EXCEPTION`、`HTTP_4xx`、token 失败等） | `WITHDRAW_REJECTED`，联系管理员 | 不改 |
 
-失败回执都带 `oaCode`（OA 原码；接口文档没列返回码，按其它 paService 接口的 `SUCCESS` / `PARAM_ERROR` / `NO_PERMISSION` / `SYSTEM_INNER_ERROR` / `USER_EXCEPTION` 处理）。结果不明时不进 `unknown`，本地仍是 `submitted`：OA 实际没撤，员工再说一次即可；OA 实际已撤，再试时 OA 可能报错（员工看到「撤回失败」），以 OA 为准。OA 已撤回但写库失败：仍回 `WITHDRAWN`，日志 `OA withdrew requestId=… but local persist failed`，台账留 `submitted`，以 OA 为准。
+失败回执都带 `oaCode`（OA 原码：`SUCCESS` / `PARAM_ERROR` / `NO_PERMISSION` / `SYSTEM_INNER_ERROR` / `USER_EXCEPTION`；若 `SYSTEM_INNER_ERROR` 的 `errMsg.result` 为 `noright`，归一化为 `NO_PERMISSION`）。结果不明时不进 `unknown`，本地仍是 `submitted`：OA 实际没撤，员工再说一次即可；OA 实际已撤，再试时 OA 可能报错（员工看到「撤回不了」），以 OA 为准。OA 已撤回但写库失败：仍回 `WITHDRAWN`，日志 `OA withdrew requestId=… but local persist failed`，台账留 `submitted`，以 OA 为准。
 
-请求：Header `userid` = RSA(申请人人员 id，取 `oa_ticket.oa_requester_id`)，Body `{"requestId":"1504371","isremind":"1","remark":"申请人通过企业微信小A撤回"}`（文档类型都是 String；`isremind=1` 提醒处理人，意见文字在 `src/actions/withdraw.mjs` 的 `WITHDRAW_REMARK`）。接口没有监控权限参数，只能按申请人自己的流程权限撤回。OA 非 `SUCCESS` 时打 `[OA_WITHDRAW_REJECTED]`（脱敏后的 `code` / `errMsg`）。撤回后 OA 里仍有这张单：`scripts/reconcile.mjs` 把 `withdrawn` 单单列为 `withdrawnByEmployee`，不算异常；`scripts/stats.mjs` 的提交数仍计入。
+请求：Header `userid` = RSA(申请人人员 id，取 `oa_ticket.oa_requester_id`)，Body `{"requestId":"1504371"}`（不传 `otherParams.ismonitor`，默认按申请人自己的流程权限收回）。OA 非 `SUCCESS` 时打 `[OA_WITHDRAW_REJECTED]`（脱敏后的 `code` / `errMsg`）。撤回后 OA 里仍有这张单：`scripts/reconcile.mjs` 把 `withdrawn` 单单列为 `withdrawnByEmployee`，不算异常；`scripts/stats.mjs` 的提交数仍计入。
 
 ### 6.5 错误码与 `hintZh`
 

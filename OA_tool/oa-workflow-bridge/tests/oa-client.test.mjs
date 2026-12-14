@@ -316,24 +316,16 @@ function drawBackFetch(calls, body = { code: "SUCCESS", errMsg: {} }) {
   };
 }
 
-test("撤回以申请人身份调 withdrawRequest：参数都是字符串，带 isremind 与 remark", async () => {
+test("撤回以申请人身份调 doForceDrawBack：只传 requestId，不传监控权限参数", async () => {
   const { privateKey, spki } = keys();
   const calls = [];
   const client = new OAClient({ config: config(spki), credentials: resolver, fetchImpl: drawBackFetch(calls) });
-  const result = await client.withdrawRequest("778899", { operatorUserId: "13437", remark: "申请人撤回" });
+  const result = await client.withdrawRequest("778899", { operatorUserId: "13437" });
   assert.equal(result.requestId, "778899");
-  assert.equal(calls[1].url, "https://adtekoa.com/api/workflow/paService/withdrawRequest");
+  assert.equal(calls[1].url, "https://adtekoa.com/api/workflow/paService/doForceDrawBack");
   assert.equal(calls[1].options.method, "POST");
-  assert.deepEqual(JSON.parse(calls[1].options.body), { requestId: "778899", isremind: "1", remark: "申请人撤回" });
+  assert.deepEqual(JSON.parse(calls[1].options.body), { requestId: "778899" });
   assert.equal(decryptHeader(calls[1].options.headers.userid, privateKey), "13437");
-});
-
-test("撤回 remind=false 传 isremind=0，空 remark 不传", async () => {
-  const { spki } = keys();
-  const calls = [];
-  const client = new OAClient({ config: config(spki), credentials: resolver, fetchImpl: drawBackFetch(calls) });
-  await client.withdrawRequest("778899", { operatorUserId: "13437", remind: false });
-  assert.deepEqual(JSON.parse(calls[1].options.body), { requestId: "778899", isremind: "0" });
 });
 
 test("撤回：非数字单号或缺申请人时不调 OA", async () => {
@@ -347,13 +339,19 @@ test("撤回：非数字单号或缺申请人时不调 OA", async () => {
   await assert.rejects(client.withdrawRequest("778899", {}), (error) => error.code === "INVALID_CONFIGURATION");
 });
 
-test("撤回：NO_PERMISSION 是明确拒绝，SYSTEM_INNER_ERROR 记结果不确定", async () => {
+test("撤回：NO_PERMISSION 与 errMsg.result=noright 是明确拒绝，其它 SYSTEM_INNER_ERROR 记结果不确定", async () => {
   const { spki } = keys();
   const originalLog = console.log;
   console.log = () => {};
   try {
     const denied = new OAClient({ config: config(spki), credentials: resolver, fetchImpl: drawBackFetch([], { code: "NO_PERMISSION", errMsg: {} }) });
     await assert.rejects(denied.withdrawRequest("778899", { operatorUserId: "13437" }), (error) => error.code === "NO_PERMISSION" && !error.ambiguous);
+    const noright = new OAClient({
+      config: config(spki),
+      credentials: resolver,
+      fetchImpl: drawBackFetch([], { code: "SYSTEM_INNER_ERROR", errMsg: { result: "noright", msg: "暂无权限" } }),
+    });
+    await assert.rejects(noright.withdrawRequest("778899", { operatorUserId: "13437" }), (error) => error.code === "NO_PERMISSION" && !error.ambiguous);
     const inner = new OAClient({ config: config(spki), credentials: resolver, fetchImpl: drawBackFetch([], { code: "SYSTEM_INNER_ERROR", errMsg: {} }) });
     await assert.rejects(inner.withdrawRequest("778899", { operatorUserId: "13437" }), (error) => error.code === "SYSTEM_INNER_ERROR" && error.ambiguous);
   } finally {

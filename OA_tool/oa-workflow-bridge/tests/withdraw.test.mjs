@@ -64,7 +64,7 @@ test("只有一张已提交的单：不报单号也直接撤回，以申请人�
   const result = await run({});
   assert.equal(result.code, "WITHDRAWN");
   assert.equal(result.requestId, "1600001");
-  assert.deepEqual(calls, [{ requestId: "1600001", options: { operatorUserId: "13437", remark: "申请人通过企业微信小A撤回", remind: true } }]);
+  assert.deepEqual(calls, [{ requestId: "1600001", options: { operatorUserId: "13437" } }]);
   assert.equal(result.replyZh, "↩️ **已撤回**\n🎫 工单号：1600001\n\n这张单已从处理人那里撤回，退回到你的 OA 待办。\n要修改后重新提交或删除，请到 OA 里操作。");
   assert.equal((await getTicket(store, id)).status, "withdrawn");
 

@@ -95,7 +95,7 @@ export function reconcileCard({ requestId, handlerNames } = {}) {
   ].filter(Boolean).join("\n");
 }
 
-// ---------- 撤回已提交的 OA 工单（withdraw → OA withdrawRequest，流程退回申请人） ----------
+// ---------- 撤回已提交的 OA 工单（withdraw → OA doForceDrawBack，流程退回申请人待办） ----------
 
 function requestLine(requestId) {
   return /^\d+$/.test(String(requestId || "")) ? `🎫 工单号：${requestId}` : "";

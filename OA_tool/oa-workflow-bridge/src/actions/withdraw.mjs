@@ -18,10 +18,7 @@ import { fail, maybeCleanup } from "./common.mjs";
 /** 同进程里正在撤回的单：并发的第二次撤回直接回「正在撤回」，不再打 OA。 */
 const inflightWithdrawals = new Set();
 
-/** 写进 OA 的撤回意见（员工看不到，处理人 / 流程日志里可见）。 */
-const WITHDRAW_REMARK = "申请人通过企业微信小A撤回";
-
-/** OA 明确说没权限：多半是处理人已经办理，或流程节点不允许撤回。 */
+/** OA 明确说没权限：多半是处理人已经办理，或流程节点不允许收回。 */
 const DENIED_CODES = new Set(["NO_PERMISSION"]);
 
 function normalizeRequestId(value) {
@@ -76,10 +73,10 @@ function failurePayload(error, requestId) {
 }
 
 /**
- * 撤回此人已提交到 OA 的工单：调 OA withdrawRequest，流程退回申请人（不删除）。
+ * 撤回此人已提交到 OA 的工单：调 OA doForceDrawBack（强制收回），流程退回申请人待办（不删除）。
  * - 带 requestId：只认此人自己经小A提交的单。
  * - 不带：只有一张已提交的单就撤那张；多张则列出最近几张请员工回单号。
- * 以申请人身份撤回（Header userid = 申请人），提醒处理人（isremind=1），撤回意见固定 WITHDRAW_REMARK。
+ * 以申请人身份收回（Header userid = 申请人，不传监控权限参数）。
  * 撤回失败不改本地状态（仍是 submitted），员工可以再试；只有 OA 回 SUCCESS 才记 withdrawn。
  */
 export async function withdraw({ store, stateDir, config, trust, params, logger, deps }) {
@@ -106,10 +103,8 @@ export async function withdraw({ store, stateDir, config, trust, params, logger,
       const started = Date.now();
       await client.withdrawRequest(requestId, {
         operatorUserId: ticket.oaRequesterId,
-        remark: WITHDRAW_REMARK,
-        remind: true,
       });
-      logger?.info?.(`[oa-workflow-bridge] withdraw withdrawRequest elapsedMs=${Date.now() - started} requestId=${requestId}`);
+      logger?.info?.(`[oa-workflow-bridge] withdraw doForceDrawBack elapsedMs=${Date.now() - started} requestId=${requestId}`);
     } catch (error) {
       logger?.warn?.(`[oa-workflow-bridge] withdraw failed requestId=${requestId} code=${error?.code || "UNKNOWN"}`);
       return failurePayload(error, requestId);

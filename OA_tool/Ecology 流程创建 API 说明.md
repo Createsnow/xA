@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | `POST /api/ec/dev/auth/applytoken` | 换 token | `appid` + RSA(secret) |
 | `POST /api/workflow/paService/doCreateRequest` | 建单 | token + `appid` + RSA(**申请人**人员 id) |
-| `POST /api/workflow/paService/withdrawRequest` | 流程撤回（退回申请人待办） | token + `appid` + RSA(**申请人**人员 id) |
+| `POST /api/workflow/paService/doForceDrawBack` | 强制收回（退回申请人待办） | token + `appid` + RSA(**申请人**人员 id) |
 | `POST /api/workflow/paService/getCreateWorkflowList` | 只读预检：602 是否可建 | token + `appid` + RSA(接口账号人员 id) |
 | `GET /api/hrm/simpleinfo/getHrmSimpleInfo?userid=` | 提交前取部门 / 岗位 / 地点 | 同建单 |
 | `POST /api/hrm/resful/getHrmUserInfoWithPage` | 按工号查人员 id（身份转换） | 现网只带 `Content-Type`，需 IP 白名单 |
@@ -107,28 +107,28 @@ curl -sS -X POST 'https://adtekoa.com/api/hrm/resful/getHrmUserInfoWithPage' \
 
 返回的人员记录含密码密文、身份证、手机、住址等，只取需要的数字 id，不写日志、不落库、不贴群；每次只查一个人，不当花名册接口扫。用到的字段：`id`（人员 id）、`workcode`（工号）、`status`、`accounttype`、`departmentid`、`jobtitle`、`locationid`。
 
-## 5. 流程撤回（撤回已提交的工单）
+## 5. 强制收回（撤回已提交的工单）
 
-员工对小A说「撤回 / 撤销工单」时，桥接 `withdraw` 调本接口，把已提交的单从处理人那里撤回，退回申请人待办（不删除）。Ecology 9.00 起支持。
+员工对小A说「撤回 / 撤销工单」时，桥接 `withdraw` 调本接口，把已提交的单从处理人那里收回，退回申请人待办（不删除）。Ecology 9.00 起支持。
+
+> 说明：Ecology 9 另有「流程撤回」接口 `POST /api/workflow/paService/withdrawRequest`，但公司 OA 流程 602（现网活动版本 647）启用的是「强制收回」而非「流程撤回」，调用 `withdrawRequest` 会返回 `SYSTEM_INNER_ERROR` + `{"result":"noright","msg":"暂无权限"}`；因此桥接统一走 `doForceDrawBack`。
 
 | 项目 | 内容 |
 | --- | --- |
-| 接口 | `POST /api/workflow/paService/withdrawRequest` |
+| 接口 | `POST /api/workflow/paService/doForceDrawBack` |
 | 认证 | 与建单相同：`token` + `appid` + `userid`（RSA 人员 id）+ `Content-Type: application/json` |
-| `requestId` | String。要撤回的流程请求 id，即员工看到的「工单号」（建单返回的 `requestid`）。文档标非必填，xA 始终传 |
-| `isremind` | String，选填。是否提醒：`0` 不提醒，`1` 提醒 |
-| `remark` | String，选填。撤回时提交的意见 |
-| 返回 | `{"code":"SUCCESS","errMsg":{}}`。文档未列返回码说明，按其它 paService 接口理解：`SUCCESS` / `PARAM_ERROR` / `NO_PERMISSION` / `SYSTEM_INNER_ERROR` / `USER_EXCEPTION`，`errMsg` 为异常信息 |
+| `requestId` | 必填。要收回的流程请求 id，即员工看到的「工单号」（建单返回的 `requestid`） |
+| `otherParams` | 选填。传 `{"ismonitor":"1"}` 时以监控权限收回；不传则默认按操作者自身流程权限收回 |
+| 返回 | `{"code":"SUCCESS","errMsg":{}}`。返回码：`SUCCESS` / `PARAM_ERROR` / `NO_PERMISSION` / `SYSTEM_INNER_ERROR` / `USER_EXCEPTION`，`errMsg` 为异常信息 |
 
 ```json
-{ "requestId": "1504371", "isremind": "1", "remark": "申请人通过企业微信小A撤回" }
+{ "requestId": "1504371" }
 ```
 
 xA 用法：
 
-- Header `userid` = RSA(**申请人**人员 id，即建单时的 `oa_requester_id`)：按申请人的流程权限撤回，处理人已办理时 OA 一般回 `NO_PERMISSION`。本接口没有监控权限参数。
-- `isremind` 固定 `"1"`（提醒处理人），`remark` 固定「申请人通过企业微信小A撤回」。
-- 桥接只允许员工撤回 `oa_ticket` 里本人 `status=submitted` 的单，不会按模型或员工报的任意单号撤回别人的流程。
-- 只认 `code=SUCCESS`；`SYSTEM_INNER_ERROR`、网络中断、`HTTP_5xx` 视为结果不明（请员工先到 OA 看单子是否已回到待办），其余视为拒绝。
+- Header `userid` = RSA(**申请人**人员 id，即建单时的 `oa_requester_id`)，不传 `otherParams`：按申请人的流程权限收回，处理人已办理、工单已退回或流程节点不允许收回时 OA 回 `NO_PERMISSION`。
+- 桥接只允许员工撤回 `oa_ticket` 里本人 `status=submitted` 的单，不会按模型或员工报的任意单号收回别人的流程。
+- 只认 `code=SUCCESS`；若 `SYSTEM_INNER_ERROR` 的 `errMsg.result` 为 `noright`，归类为 `NO_PERMISSION`（明确拒绝）；其余 `SYSTEM_INNER_ERROR`、网络中断、`HTTP_5xx` 视为结果不明（请员工先到 OA 看单子是否已回到待办），其余视为拒绝。
 
 参考：[Ecology API 文档](https://e-cloudstore.com/ec/api/applist/index.html#/)。
