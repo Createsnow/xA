@@ -122,8 +122,8 @@ cp "$REPO/docker/.env.example" ~/xa/.env
 ### 3.1 通用要求与约束
 
 - 版本：MySQL 5.7+ / 8.x 或 MariaDB 10.6+，`utf8mb4`，InnoDB。数据量很小（每张确认单一行），插件连接池最多 10 个连接。
-- 建表：表（`oa_ticket` / `oa_inbox` / `oa_identity`）由插件启动时自动 `CREATE TABLE IF NOT EXISTS`（独立副本在 `OA_tool/oa-workflow-bridge/sql/schema.sql`，也可先手工执行）。不做迁移：表结构变了就起新库。
-- 备份：开 binlog 或每日 `mysqldump --single-transaction --routines xa_oa > xa_oa_$(date +%F).sql`。`oa_ticket` 是台账要保留；`oa_inbox` / `oa_identity` 是缓存，丢了会重建。
+- 建表：表（`oa_ticket` / `oa_inbox` / `oa_identity` / `oa_event`）由插件启动时自动 `CREATE TABLE IF NOT EXISTS`（独立副本在 `OA_tool/oa-workflow-bridge/sql/schema.sql`，也可先手工执行），并会在既有老表上幂等 `ALTER TABLE` 补齐新增统计列与索引（不丢失历史台账）。
+- 备份：开 binlog 或每日 `mysqldump --single-transaction --routines xa_oa > xa_oa_$(date +%F).sql`。`oa_ticket` 与 `oa_event` 是复盘台账要保留；`oa_inbox` / `oa_identity` 是缓存，丢了会重建。
 - 隔离：两个 Gateway 不能连同一个库；测试库和生产库分开（集成测试会清表）。
 
 按实际部署形态，**从 3.2 / 3.3 / 3.4 三选一**：
@@ -511,7 +511,7 @@ oc plugins list   # 期望 oa-workflow-bridge 为 enabled
 
 日志应出现 `[oa-workflow-bridge] loaded (MySQL state)`；不应有 `MySQL init failed`、`Cannot find package 'mysql2'`、`plugin path not found`、`suspicious ownership`（对号入座见第 15 节）。
 
-核对 MySQL 已自动建出 `oa_identity` / `oa_inbox` / `oa_ticket` 三张表：
+核对 MySQL 已自动建出 `oa_event` / `oa_identity` / `oa_inbox` / `oa_ticket` 四张表：
 
 ```bash
 # 形态二（宿主机 MySQL）：
@@ -520,7 +520,7 @@ sudo mysql -e "SHOW TABLES FROM xa_oa;"
 docker exec xa-mysql mysql -uroot -p'<OA_MYSQL_ROOT_PASSWORD>' -e "SHOW TABLES FROM xa_oa;"
 ```
 
-运行 OA 只读预检（同时测通 MySQL 三张表与 Ecology 流程 602 权限，不建单）：
+运行 OA 只读预检（同时测通 MySQL 四张表及复盘统计列与 Ecology 流程 602 权限，不建单）：
 
 ```bash
 docker exec xa-gateway node /opt/xa/oa-workflow-bridge/scripts/readonly-preflight.mjs
@@ -755,7 +755,7 @@ cd ~/xa && docker compose up -d
 | `XA_IT_WECOM_BOT_*` | 企微后台重置机器人 | 收发正常 |
 | `XA_DOMESTIC_API_KEY` | 百炼控制台新建 Key | 对话无 401 |
 | `OA_MYSQL_PASSWORD` | DBA 先改 MySQL 密码 | 日志无 `MySQL init failed` |
-| `OA_MYSQL_HOST` 等 | MySQL 换机器 / 换库 | 同上；`SHOW TABLES` 有三张表 |
+| `OA_MYSQL_HOST` 等 | MySQL 换机器 / 换库 | 同上；`SHOW TABLES` 有四张表 |
 | `OA_APP_SECRET` / `OA_API_USER_ID` | OA 管理端 | OA 只读预检通过 |
 | `WECOM_IDENTITY_*` | 企微自建应用 | 新员工 `prepare` 能查到身份 |
 
@@ -854,7 +854,7 @@ UPDATE xa_oa.oa_ticket
 
 ```sql
 UPDATE xa_oa.oa_ticket
-   SET status = 'failed', error_code = 'RECONCILED_NOT_IN_OA', active_sender = NULL,
+   SET status = 'failed', error_code = 'RECONCILED_NOT_IN_OA', close_reason = 'reconciled_not_in_oa', active_sender = NULL,
        draft_json = NULL, staged_json = NULL, updated_at = UNIX_TIMESTAMP() * 1000
  WHERE confirmation_id = 'OA-…' AND status IN ('unknown', 'submitting');
 ```
@@ -951,7 +951,7 @@ UPDATE xa_oa.oa_ticket
 2. 清掉验收留下的测试单（只动新库）：
 
    ```sql
-   TRUNCATE TABLE xa_oa2.oa_ticket; TRUNCATE TABLE xa_oa2.oa_inbox; TRUNCATE TABLE xa_oa2.oa_identity;
+   TRUNCATE TABLE xa_oa2.oa_ticket; TRUNCATE TABLE xa_oa2.oa_inbox; TRUNCATE TABLE xa_oa2.oa_identity; TRUNCATE TABLE xa_oa2.oa_event;
    ```
 
 3. 两套都停，目录对调：

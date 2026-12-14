@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { randomBytes } from "node:crypto";
 import { readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { ACTIVE_TICKET_STATUSES } from "./db.mjs";
@@ -50,6 +51,19 @@ function parseJson(value, fallback) {
   }
 }
 
+function numericIdOrNull(value) {
+  const text = String(value ?? "").trim();
+  return /^\d{1,18}$/.test(text) ? text : null;
+}
+
+function hashCodeOrNull(value) {
+  const text = String(value ?? "").trim();
+  return /^[a-f0-9]{24}$/.test(text) ? text : null;
+}
+
+const VALID_TICKET_TYPES = new Set(["运维支持", "权限申请", "IT需求"]);
+const VALID_CHAT_TYPES = new Set(["direct", "group", "unknown"]);
+
 function rowToTicket(row) {
   if (!row) return null;
   return {
@@ -57,16 +71,31 @@ function rowToTicket(row) {
     externalTicketId: row.external_ticket_id,
     identity: row.sender_code,
     session: row.session_code,
+    chatType: row.chat_type || null,
     status: row.status,
     oaRequesterId: row.oa_requester_id || "",
+    requesterDeptId: row.requester_dept_id || "",
     ticketType: row.ticket_type || null,
     systemName: row.system_name || null,
     location: row.location || null,
+    demandType: row.demand_type || null,
+    monthlyHours: row.monthly_hours !== null && row.monthly_hours !== undefined && row.monthly_hours !== ""
+      ? Number(row.monthly_hours)
+      : null,
+    locationSource: row.location_source || null,
+    systemSource: row.system_source || null,
+    systemForced: Boolean(Number(row.system_forced || 0)),
+    submitMode: row.submit_mode || null,
+    imageCount: Number(row.image_count || 0),
+    documentCount: Number(row.document_count || 0),
     draft: parseJson(row.draft_json, null),
     staged: parseJson(row.staged_json, []),
     requestId: row.request_id || null,
     errorCode: row.error_code || null,
+    closeReason: row.close_reason || null,
     submittedAt: row.submitted_at ? Number(row.submitted_at) : null,
+    withdrawnAt: row.withdrawn_at ? Number(row.withdrawn_at) : null,
+    deletedAt: row.deleted_at ? Number(row.deleted_at) : null,
     expiresAt: Number(row.expires_at),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
@@ -150,20 +179,38 @@ export async function listDeletableTickets(store, identity) {
 
 export async function insertTicket(store, ticket) {
   const now = storeNow(store);
+  const rawHours = ticket.draft?.monthlyHours;
+  const monthlyHours = (rawHours !== undefined && rawHours !== null && rawHours !== "" && Number.isFinite(Number(rawHours)))
+    ? Number(rawHours)
+    : null;
+  const imageCount = Number.isFinite(Number(ticket.imageCount)) ? Math.max(0, Math.trunc(Number(ticket.imageCount))) : 0;
+  const documentCount = Number.isFinite(Number(ticket.documentCount)) ? Math.max(0, Math.trunc(Number(ticket.documentCount))) : 0;
   await store.db.run(
-    `INSERT INTO oa_ticket (confirmation_id, external_ticket_id, sender_code, session_code, status, active_sender,
-      oa_requester_id, ticket_type, system_name, location, draft_json, staged_json, expires_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, 'awaiting_confirmation', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO oa_ticket (confirmation_id, external_ticket_id, sender_code, session_code, chat_type, status, active_sender,
+      oa_requester_id, requester_dept_id, ticket_type, system_name, location, demand_type, monthly_hours,
+      location_source, system_source, system_forced, submit_mode, image_count, document_count,
+      draft_json, staged_json, expires_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'awaiting_confirmation', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       ticket.confirmationId,
       ticket.draft.externalTicketId,
       ticket.identity,
       ticket.session,
+      VALID_CHAT_TYPES.has(ticket.chatType) ? ticket.chatType : "unknown",
       ticket.identity,
       ticket.oaRequesterId,
+      numericIdOrNull(ticket.requesterDeptId),
       ticket.draft.ticketType || null,
       ticket.draft.systemName || null,
       ticket.draft.location || null,
+      ticket.draft.demandType ? String(ticket.draft.demandType).slice(0, 80) : null,
+      monthlyHours,
+      ticket.draft.locationSource ? String(ticket.draft.locationSource).slice(0, 16) : null,
+      ticket.systemSource ? String(ticket.systemSource).slice(0, 32) : null,
+      ticket.systemForced ? 1 : 0,
+      ticket.submitMode === "submit_now" ? "submit_now" : "confirm",
+      imageCount,
+      documentCount,
       JSON.stringify(ticket.draft),
       JSON.stringify(ticket.staged || []),
       ticket.expiresAt,
@@ -174,10 +221,24 @@ export async function insertTicket(store, ticket) {
 }
 
 /**
- * 改一张单的状态 / 附件清单 / OA 结果。进入终态时清空描述与附件清单。
+ * 改一张单的状态 / 附件清单 / OA 结果。进入终态时清空描述与附件清单，但保留脱敏统计列。
  * `expectStatus` 给了就只在当前状态匹配时才改，返回是否改到。
  */
-export async function updateTicket(store, confirmationId, { status, staged, requestId, errorCode, expectStatus } = {}) {
+export async function updateTicket(
+  store,
+  confirmationId,
+  {
+    status,
+    staged,
+    requestId,
+    errorCode,
+    closeReason,
+    requesterDeptId,
+    imageCount,
+    documentCount,
+    expectStatus,
+  } = {},
+) {
   const now = storeNow(store);
   const sets = ["updated_at = ?"];
   const params = [now];
@@ -186,7 +247,15 @@ export async function updateTicket(store, confirmationId, { status, staged, requ
     params.push(status);
     if (TERMINAL.has(status)) sets.push("draft_json = NULL", "staged_json = NULL");
     if (status === "submitted") {
-      sets.push("submitted_at = COALESCE(submitted_at, ?)");
+      sets.push("submitted_at = COALESCE(submitted_at, ?)", "submit_mode = COALESCE(submit_mode, 'confirm')");
+      params.push(now);
+    }
+    if (status === "withdrawn") {
+      sets.push("withdrawn_at = COALESCE(withdrawn_at, ?)");
+      params.push(now);
+    }
+    if (status === "deleted") {
+      sets.push("deleted_at = COALESCE(deleted_at, ?)");
       params.push(now);
     }
   }
@@ -201,6 +270,23 @@ export async function updateTicket(store, confirmationId, { status, staged, requ
   if (errorCode) {
     sets.push("error_code = ?");
     params.push(String(errorCode).slice(0, 64));
+  }
+  if (closeReason) {
+    sets.push("close_reason = ?");
+    params.push(String(closeReason).slice(0, 32));
+  }
+  const deptId = numericIdOrNull(requesterDeptId);
+  if (deptId) {
+    sets.push("requester_dept_id = ?");
+    params.push(deptId);
+  }
+  if (imageCount !== undefined && imageCount !== null && Number.isFinite(Number(imageCount))) {
+    sets.push("image_count = ?");
+    params.push(Math.max(0, Math.trunc(Number(imageCount))));
+  }
+  if (documentCount !== undefined && documentCount !== null && Number.isFinite(Number(documentCount))) {
+    sets.push("document_count = ?");
+    params.push(Math.max(0, Math.trunc(Number(documentCount))));
   }
   let sql = `UPDATE oa_ticket SET ${sets.join(", ")} WHERE confirmation_id = ?`;
   params.push(confirmationId);
@@ -281,27 +367,66 @@ export async function discardUnpreparedInbox({ store, stateDir, source, logger }
 export async function getIdentityCache(store, mappingCode) {
   if (!/^[a-f0-9]{24}$/.test(String(mappingCode))) return { oaUserId: "", missCode: "" };
   const rows = await store.db.query(
-    "SELECT oa_user_id, miss_code, default_campus, default_region FROM oa_identity WHERE mapping_code = ? AND expires_at > ?",
+    "SELECT oa_user_id, miss_code, default_campus, default_region, department_id FROM oa_identity WHERE mapping_code = ? AND expires_at > ?",
     [mappingCode, store.now()],
   );
   const row = rows[0];
   const result = { oaUserId: row?.oa_user_id || "", missCode: row?.miss_code || "" };
   if (row?.default_campus) result.defaultCampus = row.default_campus;
   if (row?.default_region) result.defaultRegion = row.default_region;
+  if (row?.department_id) result.departmentId = row.department_id;
   return result;
 }
 
 export async function setIdentityCache(
   store,
   mappingCode,
-  { oaUserId = null, missCode = null, defaultCampus = null, defaultRegion = null },
+  { oaUserId = null, missCode = null, defaultCampus = null, defaultRegion = null, departmentId = null },
   ttlMs,
 ) {
   if (!/^[a-f0-9]{24}$/.test(String(mappingCode))) return;
   const expiresAt = store.now() + ttlMs;
   await store.db.run(
-    "REPLACE INTO oa_identity (mapping_code, oa_user_id, miss_code, default_campus, default_region, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
-    [mappingCode, oaUserId, missCode, defaultCampus || null, defaultRegion || null, expiresAt],
+    "REPLACE INTO oa_identity (mapping_code, oa_user_id, miss_code, default_campus, default_region, department_id, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    [
+      mappingCode,
+      oaUserId,
+      missCode,
+      defaultCampus || null,
+      defaultRegion || null,
+      numericIdOrNull(departmentId),
+      expiresAt,
+    ],
+  );
+}
+
+// ---------- 复盘漏斗审计事件（不含任何员工明文身份或工单正文） ----------
+
+export async function recordEvent(store, event = {}) {
+  if (!store?.db) return;
+  const now = storeNow(store);
+  const eventId = `EV-${now.toString(36).toUpperCase()}-${randomBytes(6).toString("hex").toUpperCase()}`;
+  const ticketType = VALID_TICKET_TYPES.has(event.ticketType) ? event.ticketType : null;
+  const chatType = VALID_CHAT_TYPES.has(event.chatType) ? event.chatType : null;
+  await store.db.run(
+    `INSERT INTO oa_event (event_id, event_type, action, code, sender_code, session_code, chat_type,
+      confirmation_id, request_id, ticket_type, system_name, detail_code, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      eventId,
+      String(event.eventType || "other").slice(0, 32),
+      String(event.action || "unknown").slice(0, 24),
+      String(event.code || "UNKNOWN").slice(0, 64),
+      hashCodeOrNull(event.senderCode),
+      hashCodeOrNull(event.sessionCode),
+      chatType,
+      event.confirmationId ? String(event.confirmationId).slice(0, 64) : null,
+      numericIdOrNull(event.requestId),
+      ticketType,
+      event.systemName ? String(event.systemName).slice(0, 80) : null,
+      event.detailCode ? String(event.detailCode).slice(0, 64) : null,
+      now,
+    ],
   );
 }
 
@@ -366,7 +491,7 @@ export async function expireTicket(store, stateDir, ticket, now = storeNow(store
   const expired = await withSenderLock(ticket.identity, async () => {
     const current = await getTicket(store, ticket.confirmationId);
     if (!isActiveTicket(current) || current.expiresAt > now) return false;
-    await updateTicket(store, current.confirmationId, { status: "expired" });
+    await updateTicket(store, current.confirmationId, { status: "expired", closeReason: "expired" });
     await deleteSessionInbox(store, stateDir, current.identity, current.session);
     return true;
   });

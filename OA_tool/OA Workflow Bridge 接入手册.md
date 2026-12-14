@@ -5,7 +5,7 @@ OA 桥接插件 `oa-workflow-bridge`（工具 `oa_workflow`）的唯一正文：
 | 项 | 现状 |
 | --- | --- |
 | 代码 | `OA_tool/oa-workflow-bridge/`，打进镜像 `/opt/xa/oa-workflow-bridge` |
-| 状态 | 独立 MySQL：`oa_ticket` / `oa_inbox` / `oa_identity` |
+| 状态 | 独立 MySQL：`oa_ticket` / `oa_inbox` / `oa_identity` / `oa_event` |
 | 身份转换 | 插件内 `src/identity/`，不注册工具 |
 | 锁 | 进程内按人加锁（`withSenderLock`），不同员工互不等待；库层唯一约束兜底「同一人一张待确认」 |
 | 附件 | 本机 staging，字节不进库、不进模型 |
@@ -24,7 +24,7 @@ OA 桥接插件 `oa-workflow-bridge`（工具 `oa_workflow`）的唯一正文：
                ▼
          oa-workflow-bridge
            ├── src/identity/   企微 user/get → 工号 → getHrmUserInfoWithPage → OA 人员 id
-           ├── MySQL           oa_ticket / oa_inbox / oa_identity
+           ├── MySQL           oa_ticket / oa_inbox / oa_identity / oa_event
            ├── 本机 staging     {OPENCLAW_STATE_DIR}/oa-workflow-bridge/staging/
            └── Ecology         applytoken → getHrmSimpleInfo → doCreateRequest（流程 602）；撤回走 doForceDrawBack；删单走 deleteRequest（仅限已撤回）
 ```
@@ -52,20 +52,21 @@ OA 桥接插件 `oa-workflow-bridge`（工具 `oa_workflow`）的唯一正文：
 
 ## 2. 数据存储
 
-### 2.1 三张表
+### 2.1 四张表
 
 | 表 | 一行是什么 | 主要列 | 回收 |
 | --- | --- | --- | --- |
-| `oa_ticket` | 一张确认单 | `confirmation_id`（PK）、`external_ticket_id`、`sender_code`、`session_code`、`status`、`active_sender`（唯一）、`ticket_type`、`system_name`、`location`、`draft_json`、`staged_json`、`request_id`、`error_code`、`submitted_at`、`expires_at` | 不删。终态时清空 `draft_json` / `staged_json`；单号、类型、系统、地点、状态、建单 / 提交时间留作台账 |
+| `oa_ticket` | 一张确认单 | `confirmation_id`（PK）、`external_ticket_id`、`sender_code`、`session_code`、`chat_type`、`status`、`active_sender`（唯一）、`oa_requester_id`、`requester_dept_id`、`ticket_type`、`system_name`、`location`、`demand_type`、`monthly_hours`、`location_source`、`system_source`、`system_forced`、`submit_mode`、`image_count`、`document_count`、`draft_json`、`staged_json`、`request_id`、`error_code`、`close_reason`、`submitted_at`、`withdrawn_at`、`deleted_at`、`expires_at` | 不删。终态时清空 `draft_json` / `staged_json`；单号、类型、系统、地点、需求类型与月节约工时、附件计数、分类来源、取消原因、部门 ID、私聊/群聊、状态与各阶段时间留作复盘台账 |
 | `oa_inbox` | 一个人收到但还没进工单的附件 | `sender_code`（PK）、`session_codes`、`state_json`（附件、去重键、超限计数、过期提示）、`expires_at` | 30 分钟不动即过期（下一次回执提示员工，一天后定时删）；`/new`、`session_end`、换对话时立刻删 |
-| `oa_identity` | 发送人 → OA 人员 id 缓存 | `mapping_code`（PK）、`oa_user_id`、`miss_code`、`expires_at` | 命中 24 小时；查不到的负缓存 10 分钟 |
+| `oa_identity` | 发送人 → OA 人员 id 缓存 | `mapping_code`（PK）、`oa_user_id`、`miss_code`、`default_campus`、`default_region`、`department_id`、`expires_at` | 命中 24 小时；查不到的负缓存 10 分钟 |
+| `oa_event` | 一次 `oa_workflow` 调用的脱敏漏斗事件 | `event_id`（PK）、`event_type`、`action`、`code`、`sender_code`、`session_code`、`chat_type`、`confirmation_id`、`request_id`、`ticket_type`、`system_name`、`detail_code`、`created_at` | 不删。记录预分诊追问、身份失败、附件收件、建单、撤回/删除被拒等无 PII 审计事件，供完整漏斗复盘 |
 
-- `sender_code` / `mapping_code` = SHA-256(企微加密 SenderId 转小写) 截前 24 位；`session_code` 同理来自 OpenClaw `sessionId`（无则 `sessionKey`）。原始 SenderId、明文 userid、工号**不落库**。
+- `sender_code` / `mapping_code` = SHA-256(企微加密 SenderId 转小写) 截前 24 位；`session_code` 同理来自 OpenClaw `sessionId`（无则 `sessionKey`）。原始 SenderId、明文 userid、工号、姓名、工单正文**不落库**。
 - 时间都是毫秒 BIGINT，不依赖 MySQL 时区。JSON 存 TEXT，由插件序列化。
-- `ticket_type` / `system_name` / `location` 在 prepare 时从校验后的 draft 写入（未命中兜底即「运维支持」/「其他」；地点按 A–F 或系统名括号得出，得不出为 NULL），终态后保留，供统计与审计。
-- 时间：`created_at` 生成确认单；`submitted_at` OA 返回数字单号的时刻，只在记 `submitted` 时写一次（人工对账收成已提交时由 DBA 填 OA 里的建单时间）；`updated_at` 最后一次改动，会被后续改动覆盖，不要拿它当提交时间。
-- 建表语句在 `src/db.mjs`，独立副本在 `sql/schema.sql`（测试校验两者一致）。插件启动时 `CREATE TABLE IF NOT EXISTS`，库本身由 DBA 先建（见部署与运维手册第 3 节）。
-- 不做迁移：`CREATE TABLE IF NOT EXISTS` 不会给已有的表补列，表结构变了就起新库。
+- 业务复盘列（`ticket_type` / `system_name` / `location` / `demand_type` / `monthly_hours` / `chat_type` / `location_source` / `system_source` / `system_forced` / `submit_mode` / `image_count` / `document_count` / `requester_dept_id` / `close_reason`）在终态后全部保留，仅清空描述与附件清单。
+  - `close_reason` 明确区分 `user_cancel`（员工主动取消）、`replaced_edit`（同会话改稿覆盖）、`replaced_same_message`（同消息幂等替换）、`replaced_new_session`（跨对话新问题覆盖）、`expired`（超时过期）、`oa_rejected`（OA 明确拒绝），避免取消率失真。
+- 时间：`created_at` 生成确认单；`submitted_at` OA 返回数字单号的时刻；`withdrawn_at` 撤回成功时刻；`deleted_at` 删除成功时刻；`updated_at` 最后一次改动，不要拿它当提交时间。
+- 建表语句在 `src/db.mjs`，独立副本在 `sql/schema.sql`（测试校验两者一致）。插件启动时执行 `ensureSchema`：新库自动 `CREATE TABLE IF NOT EXISTS` 建四张表，既有老库会幂等检查并 `ALTER TABLE ... ADD COLUMN / ADD KEY` 补齐新增复盘列与索引，不丢失历史台账（需账号具备 `ALTER` 与 `INDEX` 权限）。
 
 ### 2.2 工单状态
 
@@ -372,9 +373,11 @@ docker exec xa-gateway node /opt/xa/oa-workflow-bridge/scripts/readonly-prefligh
 
 ```bash
 docker exec xa-gateway node /opt/xa/oa-workflow-bridge/scripts/stats.mjs --days 30
+# 或按北京时间精确切窗（剔除上线前测试数据）：
+docker exec xa-gateway node /opt/xa/oa-workflow-bridge/scripts/stats.mjs --since 2026-12-15 --until 2027-01-14
 ```
 
-输出 JSON：各状态单数、使用人数、成功提交过的人数、每日建单（按 `created_at`）/ 提交（按 `submitted_at`）、按工单类型 / 所属系统 / 地点的建单与提交数（`byTicketType` / `bySystem` / `byLocation`，含已结束的单）、待对账数。不含员工身份。
+输出 JSON（不含任何员工明文身份）：各状态单数、`submittedSummary`（历史提交 / 有效留存 / 已撤回 / 已删除）、`closeReasons`（主动取消 / 改稿覆盖 / 跨会话覆盖 / 过期 / OA 拒绝）、使用人数（`users` / `usersActiveInEvents` / `usersWithSubmitted` / `usersWithNetSubmitted` / `usersWithoutSubmit`）、按北京时间每日建单 / 提交 / 有效提交 / 活跃人数、按私聊群聊 / 提单模式 / 工单类型 / 所属系统 / 地点 / 部门 ID 分布、附件使用率、IT 需求及月节约工时汇总、预分诊与人事默认园区命中统计、确认提交耗时（均值 / P50 / P95）、`oa_event` 漏斗与异常分布、待对账数。
 
 与 OA 逐号对账（复盘「台账对账」项）：先从 OA 导出同期流程 602 的单号清单（CSV / 文本，每行含数字单号），拷进容器后：
 

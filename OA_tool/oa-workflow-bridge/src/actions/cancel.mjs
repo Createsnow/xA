@@ -23,7 +23,7 @@ export async function cancel({ store, stateDir, trust, params }) {
     if (ticket.status !== "awaiting_confirmation") {
       fail("RECONCILIATION_REQUIRED", "This ticket requires OA reconciliation before it can be cancelled");
     }
-    await updateTicket(store, confirmationId, { status: "cancelled" });
+    await updateTicket(store, confirmationId, { status: "cancelled", closeReason: "user_cancel" });
     await deleteSessionInbox(store, stateDir, ticket.identity, ticket.session);
     return ticket;
   });

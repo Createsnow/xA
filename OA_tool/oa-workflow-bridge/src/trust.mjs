@@ -31,9 +31,29 @@ export function sessionCodes(ctx) {
   return { id: id ? digest(id) : "", key: key ? digest(key) : "" };
 }
 
+/**
+ * 识别私聊 / 群聊场景（无敏感信息，仅枚举值 direct / group / unknown）。
+ */
+export function chatTypeOf(ctx) {
+  if (!ctx || typeof ctx !== "object") return "unknown";
+  const explicit = String(ctx.chatType || ctx.conversationType || ctx.chatKind || "").trim().toLowerCase();
+  if (explicit === "direct" || explicit === "dm" || explicit === "private" || explicit === "single") return "direct";
+  if (explicit === "group" || explicit === "chat" || explicit === "room") return "group";
+  if (ctx.isGroup === true) return "group";
+  if (ctx.isGroup === false) return "direct";
+  const key = String(ctx.sessionKey || ctx.SessionKey || "").trim().toLowerCase();
+  if (/(?:^|:)(?:direct|dm)(?::|$)/.test(key)) return "direct";
+  if (/(?:^|:)group(?::|$)/.test(key)) return "group";
+  return "unknown";
+}
+
 export function requireTrustedContext(ctx) {
   if (ctx.messageChannel !== "wecom" || !ctx.requesterSenderId || (!ctx.sessionKey && !ctx.sessionId)) {
     throw new OAClientError("OA submission requires a trusted WeCom sender context", { code: "UNTRUSTED_CONTEXT" });
   }
-  return { identity: identityCode(ctx.requesterSenderId), session: sessionCode(ctx) };
+  return {
+    identity: identityCode(ctx.requesterSenderId),
+    session: sessionCode(ctx),
+    chatType: chatTypeOf(ctx),
+  };
 }

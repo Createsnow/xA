@@ -12,7 +12,7 @@ wecom 通道插件              加密 userid，无姓名 / 工号；附件落�
 OpenClaw Gateway（单容器、单进程）
     ├── xA Agent            注入 AGENTS.md；只调 oa_workflow
     └── OA 桥接插件          7 个 action、附件暂存、身份转换（src/identity/，不是工具）
-            ├─► 独立 MySQL   oa_ticket / oa_inbox / oa_identity
+            ├─► 独立 MySQL   oa_ticket / oa_inbox / oa_identity / oa_event
             ├─► 本机 staging 图片、文档字节；不进库、不进 prompt
             └─► Ecology 602  员工确认后才 doCreateRequest
 ```
@@ -26,7 +26,7 @@ OpenClaw Gateway（单容器、单进程）
 | 同一 Bot 扩容 | 纵向：加 CPU / 内存 / 模型配额 | 复制容器（同一 Bot 只能一个 Gateway 持有，会抢连接、重复回复、打乱幂等） |
 | 高可用 | 主备，同一时刻只有一个 Gateway 连 Bot | 双活 |
 | 工单主路径 | `oa_workflow` → Ecology 602 | 企微智能表格、`wecom_mcp` |
-| 状态 | 独立 MySQL 三张表，按主键 / 索引点查 | 本机文件台账、Redis（已下线） |
+| 状态 | 独立 MySQL 四张表，按主键 / 索引点查 | 本机文件台账、Redis（已下线） |
 | 身份 | 桥接内身份转换 + `oa_identity` 缓存 | 手工映射文件；把加密 userid 当工号 |
 | 模型 | 百炼兼容接口，catalog 仅 `text`，关思考链 | 多模态进 Agent |
 | 工具 | `minimal` + 只放行 `oa_workflow` | `coding` / `full`；给模型 `read` |
@@ -140,9 +140,10 @@ sequenceDiagram
 
 ## 6. 数据与身份
 
-- `oa_ticket`：一张确认单一行，永久留台账。按插件生成的内部号 `IT-YYYYMMDD-HHMMSS-XXXX` 防止**同一张号**重复打 OA；进终态后清掉描述和附件清单。
+- `oa_ticket`：一张确认单一行，永久留台账。按插件生成的内部号 `IT-YYYYMMDD-HHMMSS-XXXX` 防止**同一张号**重复打 OA；进终态后清掉描述和附件清单，保留类型 / 系统 / 地点 / 需求类型 / 月节约工时 / 附件计数 / 取消原因 / 分类来源 / 部门 ID / 私聊群聊 / 撤回与删除时间等脱敏复盘列。
 - `oa_inbox`：每人一行，收到还没进单的附件。
-- `oa_identity`：`mappingCode` = SHA-256(加密 userid) 前 24 位 → OA 人员 id；命中 24 小时，失败负缓存 10 分钟。原始 userid / 工号不落库、不打日志。
+- `oa_identity`：`mappingCode` = SHA-256(加密 userid) 前 24 位 → OA 人员 id / 园区 / 部门 id；命中 24 小时，失败负缓存 10 分钟。原始 userid / 工号不落库、不打日志。
+- `oa_event`：无敏感信息的工具调用与漏斗审计事件（预分诊追问、身份失败、附件、提交、撤回/删除结果等），永久留存供复盘分析。
 - 两条人事接口不要混：身份点查用 `getHrmUserInfoWithPage`（无 token，产出人员 id）；提交前资料用 `getHrmSimpleInfo`（token + RSA，产出部门 / 岗位 / 地点）。
 - 模型只给类型、系统、描述（IT 需求另加需求类型、月节约工时）。申请人、部门、岗位、地点、处理人 `clry` 都由插件填。
 - 两个 Gateway 连同一个库会双写 OA。

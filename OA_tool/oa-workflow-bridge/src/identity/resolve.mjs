@@ -62,6 +62,7 @@ export function createIdentityResolver({
       const hit = { mappingCode, oaUserId: cached.oaUserId };
       if (cached.defaultCampus) hit.defaultCampus = cached.defaultCampus;
       if (cached.defaultRegion) hit.defaultRegion = cached.defaultRegion;
+      if (cached.departmentId) hit.departmentId = cached.departmentId;
       return hit;
     }
     if (cached.missCode) {
@@ -74,19 +75,22 @@ export function createIdentityResolver({
       let oaUserId = "";
       let defaultCampus = "";
       let defaultRegion = "";
+      let departmentId = "";
       if (typeof hrm.lookupIdentityByWorkcode === "function") {
         const hrmInfo = await hrm.lookupIdentityByWorkcode(workcode);
         oaUserId = hrmInfo.oaUserId;
+        departmentId = /^\d{1,18}$/.test(String(hrmInfo.departmentId || "")) ? String(hrmInfo.departmentId) : "";
         const resolvedLoc = resolveCampusFromHrm(hrmInfo, await currentCampusMap());
         defaultCampus = resolvedLoc.defaultCampus;
         defaultRegion = resolvedLoc.defaultRegion;
       } else {
         oaUserId = await hrm.lookupUserIdByWorkcode(workcode);
       }
-      await setIdentityCache(store, mappingCode, { oaUserId, defaultCampus, defaultRegion }, IDENTITY_HIT_TTL_MS);
+      await setIdentityCache(store, mappingCode, { oaUserId, defaultCampus, defaultRegion, departmentId }, IDENTITY_HIT_TTL_MS);
       const result = { mappingCode, oaUserId };
       if (defaultCampus) result.defaultCampus = defaultCampus;
       if (defaultRegion) result.defaultRegion = defaultRegion;
+      if (departmentId) result.departmentId = departmentId;
       if (includePlainUserid) result.userid = lookedUp.userid;
       return result;
     } catch (error) {

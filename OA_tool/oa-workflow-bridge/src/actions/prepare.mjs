@@ -47,16 +47,18 @@ function identityAdapterOn(config) {
 }
 
 async function resolveOaIdentity({ store, config, ctx, deps }) {
-  if (!identityAdapterOn(config)) return { oaUserId: "", defaultCampus: "", defaultRegion: "" };
+  if (!identityAdapterOn(config)) return { oaUserId: "", defaultCampus: "", defaultRegion: "", departmentId: "" };
   const adapter = await deps.identityAdapter(store, config);
-  if (!adapter?.resolve) return { oaUserId: "", defaultCampus: "", defaultRegion: "" };
+  if (!adapter?.resolve) return { oaUserId: "", defaultCampus: "", defaultRegion: "", departmentId: "" };
   try {
     const result = await adapter.resolve(ctx.requesterSenderId);
     const oaUserId = /^\d{1,18}$/.test(String(result?.oaUserId || "")) ? String(result.oaUserId) : "";
+    const departmentId = /^\d{1,18}$/.test(String(result?.departmentId || "")) ? String(result.departmentId) : "";
     return {
       oaUserId,
       defaultCampus: String(result?.defaultCampus || "").trim(),
       defaultRegion: String(result?.defaultRegion || "").trim(),
+      departmentId,
     };
   } catch (error) {
     if (error instanceof OAClientError) throw error;
@@ -156,18 +158,42 @@ export async function prepare(env) {
         `[oa-workflow-bridge] prepare carry=${carry.length} inbox=${inbox.items.length}: ${maskFileNames(inbox.items)}`,
       );
       if (previous) {
+        const sameSession = isSameSession(previous, trust);
+        const sameMessage = previous.externalTicketId === draft.externalTicketId;
+        const closeReason = sameMessage
+          ? "replaced_same_message"
+          : (sameSession ? "replaced_edit" : "replaced_new_session");
         staged = await moveStagedFiles(stateDir, previous.confirmationId, confirmationId, carry);
-        await updateTicket(store, previous.confirmationId, { status: "cancelled" });
+        await updateTicket(store, previous.confirmationId, { status: "cancelled", closeReason });
         await ignoreErrors(removeStagingDirectory(stateDir, previous.confirmationId));
         replaced = {
           summary: previous.draft?.summary,
-          sameSession: isSameSession(previous, trust),
-          sameMessage: previous.externalTicketId === draft.externalTicketId,
+          sameSession,
+          sameMessage,
         };
       }
       const adopted = await moveInboxToTicket({ store, stateDir, config, identity: trust.identity, inbox, confirmationId, staged });
       staged = [...staged, ...adopted];
-      await insertTicket(store, { confirmationId, identity: trust.identity, session: trust.session, oaRequesterId, draft, staged, expiresAt });
+      const stagedCounts = summarizeStaged(staged);
+      const systemSource = params.forceSystem
+        ? "forced"
+        : (classified.meta?.systemSource || (params.draft?.systemName ? "model" : "fallback"));
+      await insertTicket(store, {
+        confirmationId,
+        identity: trust.identity,
+        session: trust.session,
+        chatType: trust.chatType,
+        oaRequesterId,
+        requesterDeptId: identity.departmentId,
+        draft,
+        staged,
+        systemSource,
+        systemForced: Boolean(params.forceSystem),
+        submitMode: params.submitNow ? "submit_now" : "confirm",
+        imageCount: stagedCounts.imageCount,
+        documentCount: stagedCounts.documentCount,
+        expiresAt,
+      });
       committed = true;
       try {
         await clearInboxItems(store, trust.identity, inbox, config);

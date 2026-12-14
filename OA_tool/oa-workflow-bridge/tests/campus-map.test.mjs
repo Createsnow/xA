@@ -94,6 +94,7 @@ test("createIdentityResolver：缓存并复用非敏感 defaultCampus / defaultR
   assert.equal(first.oaUserId, "30538");
   assert.equal(first.defaultCampus, "大磡");
   assert.equal(first.defaultRegion, "国内");
+  assert.equal(first.departmentId, "99");
   assert.equal(hrmCalls, 1);
 
   const second = await resolver.resolve("enc-sender-001");
@@ -104,6 +105,7 @@ test("createIdentityResolver：缓存并复用非敏感 defaultCampus / defaultR
   assert.equal(rows.length, 1);
   assert.equal(rows[0].default_campus, "大磡");
   assert.equal(rows[0].default_region, "国内");
+  assert.equal(rows[0].department_id, "99");
 });
 
 test("sql 目录保持单一独立建表文件，oa_identity 一次性包含全部字段（无增量迁移 SQL）", async () => {

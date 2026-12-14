@@ -21,7 +21,7 @@ xA IT 服务台「小A」的完整工程包：员工在企业微信报修，模�
 | [DashScope 兼容 Provider 配置手册.md](DashScope%20兼容%20Provider%20配置手册.md) | 百炼命名规则、必填字段、慢回复排查、换模型 |
 | [WeCom 通道插件接入手册.md](WeCom%20通道插件接入手册.md) | 通道配置、「思考中」、catalog 钉版与升级、排障 |
 | [知识库企微机器人部署说明.md](知识库企微机器人部署说明.md) | 第二套 Gateway：知识问答机器人（端口 18790） |
-| [OA_tool/OA Workflow Bridge 接入手册.md](OA_tool/OA%20Workflow%20Bridge%20接入手册.md) | 插件代码结构、三张表与状态机、`systems.json`、`oa_workflow` 契约与错误码、预检 / 统计 / 对账脚本 |
+| [OA_tool/OA Workflow Bridge 接入手册.md](OA_tool/OA%20Workflow%20Bridge%20接入手册.md) | 插件代码结构、四张表与状态机、`systems.json`、`oa_workflow` 契约与错误码、预检 / 统计 / 对账脚本 |
 | [OA_tool/企微到OA身份.md](OA_tool/企微到OA身份.md) | 四种身份、加密 userid → 工号 → 人员 id、`oa_identity` 缓存、身份排障 |
 | [OA_tool/Ecology 流程创建 API 说明.md](OA_tool/Ecology%20流程创建%20API%20说明.md) | Ecology 接口、建单字段、两条人事接口 |
 | `openclaw/workspace/AGENTS.md` | 运行时唯一规则源：决策树、口令、匹配、系统表、追问短句 |

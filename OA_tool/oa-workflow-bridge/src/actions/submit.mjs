@@ -1,4 +1,4 @@
-import { encodeStagedAttachments, limitExceeded } from "../attachments.mjs";
+import { encodeStagedAttachments, limitExceeded, summarizeStaged } from "../attachments.mjs";
 import { clearInboxItems, moveInboxToTicket } from "../inbox.mjs";
 import { buildCreatePayload, pendingFaultLocation, sanitizeSupplement } from "../mapping.mjs";
 import { inactiveCard, reconcileCard, submittedCard } from "../reply.mjs";
@@ -55,7 +55,13 @@ async function claimForSubmit(env) {
       });
       ticket.staged = [...ticket.staged, ...moved];
     }
-    await updateTicket(store, confirmationId, { status: "submitting", staged: ticket.staged });
+    const stagedCounts = summarizeStaged(ticket.staged);
+    await updateTicket(store, confirmationId, {
+      status: "submitting",
+      staged: ticket.staged,
+      imageCount: stagedCounts.imageCount,
+      documentCount: stagedCounts.documentCount,
+    });
     ticket.status = "submitting";
     await clearInboxItems(store, trust.identity, inbox, config);
     // 必须在锁内登记：并发的第二次确认一拿到锁就会看见 submitting，要能找到这次的结果。
@@ -78,12 +84,14 @@ async function createInOa({ store, stateDir, logger, deps, config, params }, tic
   const client = deps.clientFactory(config);
   let payload;
   let attachmentSummary;
+  let requesterDeptId = ticket.requesterDeptId || null;
   try {
     const started = Date.now();
     const [encoded, profile] = await Promise.all([
       encodeStagedAttachments({ stateDir, confirmationId, staged: ticket.staged }),
       deps.lookupProfile({ oaUserId: ticket.oaRequesterId, client }),
     ]);
+    if (profile?.departmentId) requesterDeptId = profile.departmentId;
     logger?.info?.(
       `[oa-workflow-bridge] submit_confirmed encode+profile elapsedMs=${Date.now() - started} images=${encoded.images.length} documents=${encoded.documents.length}`,
     );
@@ -119,7 +127,14 @@ async function createInOa({ store, stateDir, logger, deps, config, params }, tic
     logger?.warn?.(`[oa-workflow-bridge] OA submission failed with safe code ${error?.code || "UNKNOWN"}`);
     // 结果不明 → unknown，留单人工对账；OA 明确拒绝 → failed，结束本单（可换新单重报）。两者都不自动重试。
     const status = error?.ambiguous ? "unknown" : "failed";
-    await withSenderLock(ticket.identity, () => updateTicket(store, confirmationId, { status, errorCode: error?.code || "OA_ERROR" }));
+    await withSenderLock(ticket.identity, () => updateTicket(store, confirmationId, {
+      status,
+      errorCode: error?.code || "OA_ERROR",
+      ...(status === "failed" ? { closeReason: "oa_rejected" } : {}),
+      requesterDeptId,
+      imageCount: attachmentSummary.imageCount,
+      documentCount: attachmentSummary.documentCount,
+    }));
     if (status === "failed") {
       await ignoreErrors(removeStagingDirectory(stateDir, confirmationId));
       await maybeCleanup(store, stateDir);
@@ -140,7 +155,13 @@ async function createInOa({ store, stateDir, logger, deps, config, params }, tic
   };
   const handlerNames = handlerNamesOf(ticket);
   try {
-    await withSenderLock(ticket.identity, () => updateTicket(store, confirmationId, { status: "submitted", requestId: created.requestId }));
+    await withSenderLock(ticket.identity, () => updateTicket(store, confirmationId, {
+      status: "submitted",
+      requestId: created.requestId,
+      requesterDeptId,
+      imageCount: attachmentSummary.imageCount,
+      documentCount: attachmentSummary.documentCount,
+    }));
   } catch (error) {
     // OA 已建单但本地没记上：绝不能改判失败，标 unknown（带单号）留人工对账。
     logger?.warn?.(`[oa-workflow-bridge] OA created requestId=${created.requestId} but local persist failed: ${error?.message || error}`);
@@ -148,6 +169,9 @@ async function createInOa({ store, stateDir, logger, deps, config, params }, tic
       status: "unknown",
       requestId: created.requestId,
       errorCode: "DB_UNAVAILABLE",
+      requesterDeptId,
+      imageCount: attachmentSummary.imageCount,
+      documentCount: attachmentSummary.documentCount,
     })));
     return { ok: false, code: "RECONCILIATION_REQUIRED", ...result, replyZh: reconcileCard({ requestId: created.requestId, handlerNames }) };
   }

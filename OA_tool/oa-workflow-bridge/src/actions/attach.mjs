@@ -44,7 +44,12 @@ export async function attach(env) {
       });
       if (moved.length) {
         active.staged = [...active.staged, ...moved];
-        await updateTicket(store, active.confirmationId, { staged: active.staged });
+        const movedCounts = summarizeStaged(active.staged);
+        await updateTicket(store, active.confirmationId, {
+          staged: active.staged,
+          imageCount: movedCounts.imageCount,
+          documentCount: movedCounts.documentCount,
+        });
         await clearInboxItems(store, trust.identity, inbox, config);
       }
       if (notices.rejected) throw limitExceeded();

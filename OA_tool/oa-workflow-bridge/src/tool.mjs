@@ -1,3 +1,4 @@
+import { ignoreErrors } from "./actions/common.mjs";
 import { attach } from "./actions/attach.mjs";
 import { cancel } from "./actions/cancel.mjs";
 import { deleteTicket } from "./actions/delete.mjs";
@@ -9,8 +10,8 @@ import { loadBridgeConfig, loadCampusMap, loadDemandTypes, loadSystems, loadTaxo
 import { withHintZh } from "./hints.mjs";
 import { lookupRequesterProfile } from "./hrm-profile.mjs";
 import { getSharedOAClient, OAClientError } from "./oa-client.mjs";
-import { removeStagingDirectory } from "./store.mjs";
-import { requireTrustedContext } from "./trust.mjs";
+import { recordEvent, removeStagingDirectory } from "./store.mjs";
+import { chatTypeOf, identityCode, requireTrustedContext } from "./trust.mjs";
 
 const ACTIONS = {
   prepare,
@@ -128,6 +129,55 @@ const DESCRIPTION = "IT 工单：整理员工报的问题成待确认单，员�
  * dependencies（测试注入）：loadConfig、loadSystems、clientFactory、lookupRequesterProfile、
  * identityAdapter（`{ resolve }` 或 `async (store, config) => ({ resolve })`）、removeStagingDirectory。
  */
+function isIdentityErrorCode(code) {
+  return /^(OA_IDENTITY_|WECOM_IDENTITY_|WECOM_OPENUSERID_)/.test(String(code || ""));
+}
+
+function classifyOutcomeEvent(action, params, payload) {
+  const code = String(payload?.code || "UNKNOWN");
+  if (payload?.clarification) {
+    return { eventType: "clarification", detailCode: payload.clarification.code || null };
+  }
+  if (isIdentityErrorCode(code)) {
+    return { eventType: "identity_error", detailCode: null };
+  }
+  if (code === "SUBMITTED") {
+    return { eventType: "submit_success", detailCode: params?.submitNow ? "submit_now" : "confirm" };
+  }
+  if (action === "prepare") {
+    if (code === "AWAITING_CONFIRMATION") {
+      return { eventType: "prepare_ready", detailCode: payload?.replacedPrevious ? "replaced" : "new" };
+    }
+    if (params?.submitNow) {
+      return { eventType: payload?.ok ? "submit_success" : "submit_error", detailCode: "submit_now" };
+    }
+    return { eventType: payload?.ok ? "prepare_ready" : "prepare_error", detailCode: null };
+  }
+  if (action === "submit_confirmed") {
+    return { eventType: payload?.ok ? "submit_success" : "submit_error", detailCode: "confirm" };
+  }
+  if (action === "attach") return { eventType: "attachment", detailCode: null };
+  if (action === "cancel") return { eventType: "cancel", detailCode: null };
+  if (action === "withdraw") return { eventType: "withdraw", detailCode: payload?.oaCode || null };
+  if (action === "delete") return { eventType: "delete", detailCode: payload?.oaCode || null };
+  if (action === "status") return { eventType: "status", detailCode: params?.context || null };
+  return { eventType: payload?.ok ? "other" : "error", detailCode: null };
+}
+
+function classifyThrownEvent(action, params, code) {
+  if (isIdentityErrorCode(code)) return { eventType: "identity_error", detailCode: null };
+  if (action === "submit_confirmed" || (action === "prepare" && params?.submitNow)) {
+    return { eventType: "submit_error", detailCode: params?.submitNow ? "submit_now" : "confirm" };
+  }
+  if (action === "prepare") return { eventType: "prepare_error", detailCode: null };
+  if (action === "attach") return { eventType: "attachment", detailCode: null };
+  if (action === "cancel") return { eventType: "cancel", detailCode: null };
+  if (action === "withdraw") return { eventType: "withdraw", detailCode: null };
+  if (action === "delete") return { eventType: "delete", detailCode: null };
+  if (action === "status") return { eventType: "status", detailCode: params?.context || null };
+  return { eventType: "error", detailCode: null };
+}
+
 export function createOAWorkflowToolFactory({ stateDir, stateStore, resolveStateStore, logger, dependencies = {} }) {
   const adapter = dependencies.identityAdapter;
   const deps = {
@@ -154,18 +204,53 @@ export function createOAWorkflowToolFactory({ stateDir, stateStore, resolveState
     description: DESCRIPTION,
     parameters: PARAMETERS,
     async execute(_toolCallId, params) {
+      let activeStore = null;
+      let trust = null;
+      const action = typeof params?.action === "string" && params.action in ACTIONS ? params.action : "unknown";
       try {
         const handler = ACTIONS[params?.action];
         if (!handler) throw new OAClientError("Unsupported OA workflow action", { code: "VALIDATION_ERROR" });
-        const activeStore = await store();
-        const trust = requireTrustedContext(ctx);
+        activeStore = await store();
+        trust = requireTrustedContext(ctx);
         const config = await deps.loadConfig();
         if (NEEDS_CONFIRMATION_ID.has(params.action) && (!params.confirmationId || typeof params.confirmationId !== "string")) {
           throw new OAClientError("confirmationId is required", { code: "MISSING_CONFIRMATION_ID" });
         }
-        return textResult(await handler({ store: activeStore, stateDir, config, ctx, trust, params, logger, deps }));
+        const payload = await handler({ store: activeStore, stateDir, config, ctx, trust, params, logger, deps });
+        const { eventType, detailCode } = classifyOutcomeEvent(action, params, payload);
+        await ignoreErrors(recordEvent(activeStore, {
+          eventType,
+          action,
+          code: payload?.code || "UNKNOWN",
+          senderCode: trust.identity,
+          sessionCode: trust.session,
+          chatType: trust.chatType,
+          confirmationId: payload?.confirmationId || params?.confirmationId || null,
+          requestId: payload?.requestId || params?.requestId || null,
+          ticketType: payload?.ticketType || payload?.summary?.ticketType || params?.draft?.ticketType || null,
+          systemName: payload?.systemName || payload?.summary?.systemName || null,
+          detailCode,
+        }));
+        return textResult(payload);
       } catch (error) {
         logger?.warn?.(`[oa-workflow-bridge] ${params?.action || "oa_workflow"} failed: ${error?.message || error}`);
+        const code = errorCodeFor(error);
+        if (activeStore && code !== "DB_UNAVAILABLE") {
+          const { eventType, detailCode } = classifyThrownEvent(action, params, code);
+          await ignoreErrors(recordEvent(activeStore, {
+            eventType,
+            action,
+            code,
+            senderCode: trust?.identity || (ctx?.requesterSenderId ? identityCode(ctx.requesterSenderId) : null),
+            sessionCode: trust?.session || null,
+            chatType: trust?.chatType || chatTypeOf(ctx),
+            confirmationId: params?.confirmationId || null,
+            requestId: params?.requestId || null,
+            ticketType: params?.draft?.ticketType || null,
+            systemName: null,
+            detailCode,
+          }));
+        }
         return safeError(error);
       }
     },
