@@ -262,7 +262,7 @@ Schema `additionalProperties: false`。可信上下文必须是：`messageChanne
 
 ### 6.4.1 `withdraw`（撤回已提交的工单）
 
-员工要撤回（撤销）已经提交到 OA 的单时调用，走 Ecology「强制收回」`POST /api/workflow/paService/doForceDrawBack`（见《Ecology 流程创建 API 说明》第 5 节）：流程退回申请人待办，**不删除**，员工可在 OA 里改了重提或自行删除。只在 `oa_ticket` 里找**本人**（`sender_code`）`status=submitted` 的单，别人的单号、没经小A提交的单号一律 `WITHDRAW_NOT_FOUND`，所以模型传错号也撤不了别人的单。
+员工要撤回（撤销）已经提交到 OA 的单时调用，走 Ecology「强制收回」`POST /api/workflow/paService/doForceDrawBack`（见《Ecology 流程创建 API 说明》第 5 节）：流程退回申请人待办，**不删除**，员工可在 OA 里改了重提或自行删除。**撤回功能只能在工单没有被第一个节点处理时才生效**；一旦第一个节点已处理，OA 会拒绝撤回（`NO_PERMISSION`）。只在 `oa_ticket` 里找**本人**（`sender_code`）`status=submitted` 的单，别人的单号、没经小A提交的单号一律 `WITHDRAW_NOT_FOUND`，所以模型传错号也撤不了别人的单。
 
 | 情况 | 回执 | 写库 / 调 OA |
 | --- | --- | --- |
@@ -277,7 +277,7 @@ Schema `additionalProperties: false`。可信上下文必须是：`messageChanne
 | `OA_ACTIVE=false` | `OA_BRIDGE_INACTIVE`（「暂时不能撤回」） | 否 |
 | 同一张正在撤回 | `WITHDRAWING` | 否 |
 | OA `SUCCESS` | `WITHDRAWN`，`replyZh`「已撤回」卡 | 记 `withdrawn` |
-| OA `NO_PERMISSION`（多半处理人已办理 / 节点不允许撤回） | `WITHDRAW_DENIED`，请联系处理人 | 不改 |
+| OA `NO_PERMISSION`（第一个节点已处理 / 工单已退回 / 节点不允许收回） | `WITHDRAW_DENIED`，请联系处理人 | 不改 |
 | 结果不明（网络中断、`HTTP_5xx`、`SYSTEM_INNER_ERROR`、非 JSON） | `WITHDRAW_OUTCOME_UNKNOWN`，请员工先到 OA 看单子是否已回到自己待办，没有就再说一次「撤回」 | 不改 |
 | 其它拒绝（`PARAM_ERROR`、`USER_EXCEPTION`、`HTTP_4xx`、token 失败等） | `WITHDRAW_REJECTED`，联系管理员 | 不改 |
 

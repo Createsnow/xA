@@ -127,7 +127,8 @@ curl -sS -X POST 'https://adtekoa.com/api/hrm/resful/getHrmUserInfoWithPage' \
 
 xA 用法：
 
-- Header `userid` = RSA(**申请人**人员 id，即建单时的 `oa_requester_id`)，不传 `otherParams`：按申请人的流程权限收回，处理人已办理、工单已退回或流程节点不允许收回时 OA 回 `NO_PERMISSION`。
+- **生效条件**：撤回功能只能在工单**没有被第一个节点处理**时才生效；一旦第一个节点已处理（或工单已退回、流程节点不允许收回），OA 会返回 `NO_PERMISSION`。
+- Header `userid` = RSA(**申请人**人员 id，即建单时的 `oa_requester_id`)，不传 `otherParams`：按申请人的流程权限收回。
 - 桥接只允许员工撤回 `oa_ticket` 里本人 `status=submitted` 的单，不会按模型或员工报的任意单号收回别人的流程。
 - 只认 `code=SUCCESS`；若 `SYSTEM_INNER_ERROR` 的 `errMsg.result` 为 `noright`，归类为 `NO_PERMISSION`（明确拒绝）；其余 `SYSTEM_INNER_ERROR`、网络中断、`HTTP_5xx` 视为结果不明（请员工先到 OA 看单子是否已回到待办），其余视为拒绝。
 

@@ -114,7 +114,7 @@ sequenceDiagram
 | `submit_confirmed` | 原发送人确认后建单 | 是 |
 | `status` | 查此人当前待确认与最近记录 | 否 |
 | `cancel` | 取消待确认单，删附件 | 否 |
-| `withdraw` | 撤回本人已提交到 OA 的单（退回申请人待办，不删除；受 `OA_WITHDRAW_ENABLED` 控制，默认开启） | 是（开启时） |
+| `withdraw` | 撤回本人已提交到 OA 的单（退回申请人待办，不删除；仅在工单未被第一个节点处理时生效；受 `OA_WITHDRAW_ENABLED` 控制，默认开启） | 是（开启时） |
 
 业务规则要点（完整见 `openclaw/workspace/AGENTS.md` 与 [OA 接入手册](OA_tool/OA%20Workflow%20Bridge%20接入手册.md)）：
 
