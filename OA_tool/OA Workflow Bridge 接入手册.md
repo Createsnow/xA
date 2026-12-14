@@ -66,7 +66,7 @@ OA 桥接插件 `oa-workflow-bridge`（工具 `oa_workflow`）的唯一正文：
 - 业务复盘列（`ticket_type` / `system_name` / `location` / `demand_type` / `monthly_hours` / `chat_type` / `location_source` / `system_source` / `system_forced` / `submit_mode` / `image_count` / `document_count` / `requester_dept_id` / `close_reason`）在终态后全部保留，仅清空描述与附件清单。
   - `close_reason` 明确区分 `user_cancel`（员工主动取消）、`replaced_edit`（同会话改稿覆盖）、`replaced_same_message`（同消息幂等替换）、`replaced_new_session`（跨对话新问题覆盖）、`expired`（超时过期）、`oa_rejected`（OA 明确拒绝），避免取消率失真。
 - 时间：`created_at` 生成确认单；`submitted_at` OA 返回数字单号的时刻；`withdrawn_at` 撤回成功时刻；`deleted_at` 删除成功时刻；`updated_at` 最后一次改动，不要拿它当提交时间。
-- 建表语句在 `src/db.mjs`，独立副本在 `sql/schema.sql`（测试校验两者一致）。插件启动时执行 `ensureSchema`：新库自动 `CREATE TABLE IF NOT EXISTS` 建四张表，既有老库会幂等检查并 `ALTER TABLE ... ADD COLUMN / ADD KEY` 补齐新增复盘列与索引，不丢失历史台账（需账号具备 `ALTER` 与 `INDEX` 权限）。
+- 建表语句在 `src/db.mjs`，独立副本在 `sql/schema.sql`（测试校验两者一致）。插件启动时执行 `ensureSchema`：新库自动 `CREATE TABLE IF NOT EXISTS` 建四张表，既有老库默认幂等检查并 `ALTER TABLE ... ADD COLUMN / ADD KEY` 补齐新增复盘列与索引，不丢失历史台账（需账号具备 `ALTER` 与 `INDEX` 权限）。当 `oa_ticket` 增长到十万行以上时，可在 `.env` 设置 `OA_AUTO_SCHEMA_MIGRATE=false` 关闭启动期自动 `ALTER`，改由 DBA 离线执行在线 DDL。
 
 ### 2.2 工单状态
 
@@ -377,12 +377,14 @@ docker exec xa-gateway node /opt/xa/oa-workflow-bridge/scripts/stats.mjs --days 
 docker exec xa-gateway node /opt/xa/oa-workflow-bridge/scripts/stats.mjs --since 2026-12-15 --until 2027-01-14
 ```
 
-输出 JSON（不含任何员工明文身份）：各状态单数、`submittedSummary`（历史提交 / 有效留存 / 已撤回 / 已删除）、`closeReasons`（主动取消 / 改稿覆盖 / 跨会话覆盖 / 过期 / OA 拒绝）、使用人数（`users` / `usersActiveInEvents` / `usersWithSubmitted` / `usersWithNetSubmitted` / `usersWithoutSubmit`）、按北京时间每日建单 / 提交 / 有效提交 / 活跃人数、按私聊群聊 / 提单模式 / 工单类型 / 所属系统 / 地点 / 部门 ID 分布、附件使用率、IT 需求及月节约工时汇总、预分诊与人事默认园区命中统计、确认提交耗时（均值 / P50 / P95）、`oa_event` 漏斗与异常分布、待对账数。
+输出 JSON（不含任何员工明文身份；独立使用小连接池 `connectionLimit=2` 与低并发查询，避免挤占线上建单）：各状态单数、`submittedSummary`（历史提交 / 有效留存 / 已撤回 / 已删除）、`closeReasons`（主动取消 / 改稿覆盖 / 跨会话覆盖 / 过期 / OA 拒绝）、使用人数（`users` / `usersActiveInEvents` / `usersWithSubmitted` / `usersWithNetSubmitted` / `usersWithoutSubmit`）、按北京时间每日建单 / 提交 / 有效提交 / 活跃人数、按私聊群聊 / 提单模式 / 工单类型 / 所属系统 / 地点 / 部门 ID 分布、附件使用率、IT 需求及月节约工时汇总、预分诊与人事默认园区命中统计、确认提交耗时（SQL 均值 / 最大值 / 耗时分桶，2 万单内另算精确 P50/P95）、`oa_event` 漏斗与异常分布、待对账数。
 
-与 OA 逐号对账（复盘「台账对账」项）：先从 OA 导出同期流程 602 的单号清单（CSV / 文本，每行含数字单号），拷进容器后：
+与 OA 逐号对账（复盘「台账对账」项，支持游标分批流式扫描与按北京时间切窗防大表 OOM）：先从 OA 导出同期流程 602 的单号清单（CSV / 文本，每行含数字单号），拷进容器后：
 
 ```bash
-docker exec xa-gateway node /opt/xa/oa-workflow-bridge/scripts/reconcile.mjs --oa /tmp/oa-export.csv
+docker exec xa-gateway node /opt/xa/oa-workflow-bridge/scripts/reconcile.mjs --oa /tmp/oa-export.csv --since 2026-12-15 --until 2027-01-14
+# 或按近 N 天切窗导出台账 CSV：
+docker exec xa-gateway node /opt/xa/oa-workflow-bridge/scripts/reconcile.mjs --days 30
 ```
 
 输出小A成功提交数、在 OA 里找到的数、`missingInOa`（小A记成功但 OA 清单没有）与 `notMarkedSubmitted`（有 OA 单号但小A记成待对账等），两者都带工单类型与所属系统。不带 `--oa` 则导出小A有 OA 单号的单（CSV：单号、内部工单号、类型、系统、地点、状态、提交时间、最后更新时间）。

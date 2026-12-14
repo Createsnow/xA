@@ -6,6 +6,12 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { checkSchema, ensureSchema } from "../src/db.mjs";
 import { OAClientError } from "../src/oa-client.mjs";
+import {
+  exportReconcileCsv,
+  parseOaRequestIds,
+  reconcileWithOaIds,
+  resolveReconcileWindow,
+} from "../src/reconcile.mjs";
 import { collectStats, resolveStatsWindow } from "../src/stats.mjs";
 import { cleanupExpired, createStore, getTicket } from "../src/store.mjs";
 import { createOAWorkflowToolFactory } from "../src/tool.mjs";
@@ -432,8 +438,29 @@ test("全链路复盘字段落库、终态保留、oa_event 漏斗记录与 coll
 
   // 确认耗时统计（submit_confirmed 2 单耗时分别为 15s 和 20s；submit_now 1 单耗时 0s）
   assert.equal(report.confirmLatencySec.sampleCount, 3);
+  assert.equal(report.confirmLatencySec.max, 20);
+  assert.equal(report.confirmLatencySec.buckets.le10s, 1);
+  assert.equal(report.confirmLatencySec.buckets.s10to30, 2);
   assert.equal(report.confirmLatencySec.confirmOnly.sampleCount, 2);
   assert.equal(report.confirmLatencySec.confirmOnly.avg, 17.5);
+  assert.equal(report.confirmLatencySec.confirmOnly.max, 20);
+  assert.equal(report.confirmLatencySec.confirmOnly.buckets.s10to30, 2);
+
+  // 超大样本防 OOM：当 sampleCount > latencyExactLimit 时跳过明细拉取，仍由 SQL 给出精确 avg/max/buckets
+  const capped = await collectStats(db, {
+    since: "2026-12-14",
+    until: "2026-12-14",
+    now: clock + 60_000,
+    latencyExactLimit: 1,
+  });
+  assert.equal(capped.confirmLatencySec.percentileSkipped, true);
+  assert.equal(capped.confirmLatencySec.p50, null);
+  assert.equal(capped.confirmLatencySec.p95, null);
+  assert.equal(capped.confirmLatencySec.max, 20);
+  assert.equal(capped.confirmLatencySec.buckets.le10s, 1);
+  assert.equal(capped.confirmLatencySec.buckets.s10to30, 2);
+  assert.equal(capped.confirmLatencySec.confirmOnly.avg, 17.5);
+  assert.equal(capped.confirmLatencySec.confirmOnly.percentileSkipped, true);
 
   // 漏斗事件统计
   assert.equal(report.funnelEvents.identityErrors.OA_IDENTITY_NOT_FOUND, 1);
@@ -452,4 +479,87 @@ test("resolveStatsWindow：校验 --since / --until 参数格式与切窗边界"
   assert.equal(win.until, "2026-12-15T00:00:00+08:00");
   assert.throws(() => resolveStatsWindow({ since: "2026/12/01" }), /Invalid --since/);
   assert.throws(() => resolveStatsWindow({ since: "2026-12-15", until: "2026-12-14" }), /invalid/i);
+});
+
+test("ensureSchema：migrate=false 时跳过老表 ALTER TABLE（适配大表 DBA 离线变更）", async () => {
+  const db = createLegacySqliteDb();
+  await ensureSchema(db, undefined, { migrate: false });
+  // 建出了 oa_event，但未修改老 oa_ticket 表结构，因此 checkSchema 仍应报缺列
+  await assert.rejects(() => checkSchema(db));
+  await ensureSchema(db, undefined, { migrate: true });
+  await checkSchema(db);
+  await db.close();
+});
+
+test("reconcile：游标分批流式导出 CSV、北京时间切窗与 OA 单号逐批核对", async (t) => {
+  const db = createSqliteDb();
+  t.after(() => db.close());
+
+  const insertRow = async ({ cid, rid, status, subIso, updIso, sys = "OA系统" }) => {
+    const subMs = subIso ? Date.parse(subIso) : null;
+    const updMs = Date.parse(updIso);
+    const createdMs = (subMs || updMs) - 5_000;
+    await db.run(
+      `INSERT INTO oa_ticket (confirmation_id, external_ticket_id, sender_code, session_code, chat_type, status, active_sender,
+         oa_requester_id, requester_dept_id, ticket_type, system_name, request_id, submitted_at, expires_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'direct', ?, ?, '1001', '714', '运维支持', ?, ?, ?, ?, ?, ?)`,
+      [
+        cid,
+        `IT-20261214-000000-${cid.slice(-4)}`,
+        "a".repeat(24),
+        "b".repeat(24),
+        status,
+        status === "unknown" ? "a".repeat(24) : null,
+        sys,
+        rid,
+        subMs,
+        createdMs + 86_400_000,
+        createdMs,
+        updMs,
+      ],
+    );
+  };
+
+  // 窗口外（12-10）的 1 单
+  await insertRow({ cid: "OA-REC-0001", rid: "1800001", status: "submitted", subIso: "2026-12-10T10:00:00+08:00", updIso: "2026-12-10T10:00:00+08:00" });
+  // 窗口内（12-14）的 5 单，其中两单故意同 updated_at 测试游标 (updated_at, confirmation_id) 稳定性
+  await insertRow({ cid: "OA-REC-0002", rid: "1800002", status: "submitted", subIso: "2026-12-14T09:00:00+08:00", updIso: "2026-12-14T09:00:00+08:00" });
+  await insertRow({ cid: "OA-REC-0003", rid: "1800003", status: "submitted", subIso: "2026-12-14T09:00:00+08:00", updIso: "2026-12-14T09:00:00+08:00", sys: "ERP（金蝶）系统" });
+  await insertRow({ cid: "OA-REC-0004", rid: "1800004", status: "withdrawn", subIso: "2026-12-14T10:00:00+08:00", updIso: "2026-12-14T10:05:00+08:00" });
+  await insertRow({ cid: "OA-REC-0005", rid: "1800005", status: "deleted", subIso: "2026-12-14T11:00:00+08:00", updIso: "2026-12-14T11:10:00+08:00" });
+  await insertRow({ cid: "OA-REC-0006", rid: "1800006", status: "unknown", subIso: null, updIso: "2026-12-14T12:00:00+08:00" });
+
+  assert.equal(resolveReconcileWindow({}), null);
+  const win = resolveReconcileWindow({ since: "2026-12-14", until: "2026-12-14" });
+  assert.equal(win.days, 1);
+
+  // batchSize=2 跨越 3 批，不应漏行或重复行
+  const lines = [];
+  const exported = await exportReconcileCsv(db, {
+    window: win,
+    batchSize: 2,
+    writeLine: (line) => lines.push(line),
+  });
+  assert.equal(exported.exportedRows, 5);
+  assert.equal(lines.length, 6); // 1 header + 5 rows
+  assert.equal(lines.some((line) => line.startsWith("1800001,")), false);
+  assert.equal(lines.some((line) => line.startsWith("1800002,")), true);
+  assert.equal(lines.some((line) => line.startsWith("1800003,")), true);
+  assert.equal(lines.some((line) => line.startsWith("1800006,")), true);
+
+  const oaIds = parseOaRequestIds("requestid\n1800002\n1800004\n1800006\n");
+  const diff = await reconcileWithOaIds(db, oaIds, { window: win, batchSize: 2 });
+  assert.equal(diff.scannedRows, 5);
+  assert.equal(diff.submittedByXa, 2);
+  assert.equal(diff.foundInOa, 1);
+  assert.deepEqual(diff.missingInOa, [{ requestId: "1800003", ticketType: "运维支持", systemName: "ERP（金蝶）系统" }]);
+  assert.deepEqual(diff.withdrawnByEmployee, ["1800004"]);
+  assert.deepEqual(diff.deletedByEmployee, ["1800005"]);
+  assert.deepEqual(diff.notMarkedSubmitted, [{
+    requestId: "1800006",
+    status: "unknown",
+    ticketType: "运维支持",
+    systemName: "OA系统",
+    inOa: true,
+  }]);
 });

@@ -38,6 +38,8 @@ CREATE TABLE IF NOT EXISTS oa_ticket (
     UNIQUE KEY uk_active_sender (active_sender),
     KEY idx_external_ticket (external_ticket_id, created_at),
     KEY idx_sender_updated (sender_code, updated_at),
+    KEY idx_sender_status_updated (sender_code, status, updated_at),
+    KEY idx_request_id (request_id),
     KEY idx_status_expires (status, expires_at),
     KEY idx_created_at (created_at),
     KEY idx_submitted_at (submitted_at)

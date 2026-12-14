@@ -56,6 +56,8 @@ export const MYSQL_SCHEMA = Object.freeze([
     UNIQUE KEY uk_active_sender (active_sender),
     KEY idx_external_ticket (external_ticket_id, created_at),
     KEY idx_sender_updated (sender_code, updated_at),
+    KEY idx_sender_status_updated (sender_code, status, updated_at),
+    KEY idx_request_id (request_id),
     KEY idx_status_expires (status, expires_at),
     KEY idx_created_at (created_at),
     KEY idx_submitted_at (submitted_at)
@@ -127,18 +129,26 @@ export const BACKFILL_COLUMNS = Object.freeze({
 
 const BACKFILL_INDEXES = Object.freeze({
   oa_ticket: Object.freeze([
+    { name: "idx_sender_status_updated", ddl: "(sender_code, status, updated_at)" },
+    { name: "idx_request_id", ddl: "(request_id)" },
     { name: "idx_created_at", ddl: "(created_at)" },
     { name: "idx_submitted_at", ddl: "(submitted_at)" },
   ]),
 });
 
 
-export async function createMysqlDb(mysqlConfig, { password = process.env.OA_MYSQL_PASSWORD } = {}) {
+export async function createMysqlDb(
+  mysqlConfig,
+  { password = process.env.OA_MYSQL_PASSWORD, connectionLimit = 10 } = {},
+) {
   if (!String(password || "").trim()) {
     const error = new Error("OA_MYSQL_PASSWORD is not configured");
     error.code = "DB_UNAVAILABLE";
     throw error;
   }
+  const limit = Number.isFinite(Number(connectionLimit)) && Number(connectionLimit) > 0
+    ? Math.trunc(Number(connectionLimit))
+    : 10;
   const mysql = await import("mysql2/promise");
   const pool = mysql.createPool({
     host: mysqlConfig.host,
@@ -147,7 +157,7 @@ export async function createMysqlDb(mysqlConfig, { password = process.env.OA_MYS
     password: String(password).trim(),
     database: mysqlConfig.database,
     charset: "utf8mb4",
-    connectionLimit: 10,
+    connectionLimit: limit,
     connectTimeout: 10_000,
     enableKeepAlive: true,
   });
@@ -187,8 +197,13 @@ async function inspectMysqlIndexes(db, table) {
   return new Set(rows.map((row) => String(row.Key_name ?? row.key_name ?? "").toLowerCase()));
 }
 
-export async function ensureSchema(db, schema = MYSQL_SCHEMA) {
+export async function ensureSchema(
+  db,
+  schema = MYSQL_SCHEMA,
+  { migrate = String(process.env.OA_AUTO_SCHEMA_MIGRATE ?? "true").trim().toLowerCase() !== "false" } = {},
+) {
   for (const statement of schema) await db.run(statement);
+  if (!migrate) return;
   for (const [table, additions] of Object.entries(BACKFILL_COLUMNS)) {
     const { dialect, columns } = await inspectColumns(db, table);
     for (const col of additions) {
