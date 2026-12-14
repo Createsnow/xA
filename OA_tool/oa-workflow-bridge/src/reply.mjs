@@ -104,8 +104,8 @@ function requestLine(requestId) {
 export function withdrawnCard({ requestId } = {}) {
   const id = /^\d+$/.test(String(requestId || "")) ? String(requestId) : "";
   const nextStep = id
-    ? `要修改后重新提交请到 OA 里操作；如需彻底删除，可回复「删除 ${id}」。`
-    : "要修改后重新提交请到 OA 里操作；如需彻底删除，可回复「删除」。";
+    ? `可重新提交；如需彻底删除，可回复「删除 ${id}」。`
+    : "可重新提交；如需彻底删除，可回复「删除」。";
   return [
     "↩️ **已撤回**",
     requestLine(requestId),
