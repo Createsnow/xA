@@ -20,15 +20,11 @@ function ticketLines({
   monthlyHours,
   handlerNames,
   location,
-  locationSource,
   imageCount,
   documentCount,
   includeHandler = true,
 }) {
   const attachments = attachmentText({ imageCount, documentCount });
-  const locationText = location
-    ? (locationSource === "profile" ? `${location}（默认，不对请直接回复园区名）` : location)
-    : "";
   const hasMonthlyHours = monthlyHours !== undefined && monthlyHours !== null && String(monthlyHours).trim() !== "";
   return [
     `💬 问题：${summary || ""}`,
@@ -36,7 +32,7 @@ function ticketLines({
     systemName ? `🖥️ 系统：${systemName}` : "",
     demandType ? `🏷️ 需求类型：${demandType}` : "",
     hasMonthlyHours ? `⏱️ 月节约工时：${monthlyHours} 小时` : "",
-    locationText ? `📍 地点：${locationText}` : "",
+    location ? `📍 地点：${location}` : "",
     includeHandler && handlerNames ? `👤 处理人：${handlerNames}` : "",
     attachments ? `📎 附件：${attachments}` : "",
   ].filter(Boolean);
@@ -46,9 +42,7 @@ const CHOICES = ["**请回复**", "1. 确认提交", "2. 取消"].join("\n");
 
 /** 本会话确认卡（显性展示类型、系统与处理人，便于员工提交前一句纠偏）。 */
 export function confirmCard(card) {
-  const guide = attachmentText(card)
-    ? "类型、系统或地点不对可直接回复修改，也可继续补文字或再发图片、文档。"
-    : "类型、系统或地点不对，直接回复修改（如「改权限申请」「改ERP」「改大磡」），也可继续补文字或发图片、文档。";
+  const guide = "如需修改或补充，直接回复文字、图片或文件即可。";
   return ["📋 **当前工单**", "", ...ticketLines(card), "", guide].join("\n") + SEP + CHOICES;
 }
 

@@ -278,7 +278,7 @@ test("越南分部、半角括号、workbuddy 与 AI 场景评估兼容：分拆
   assert.equal(aiShort.draft.systemName, "AI应用场景评估(需要提供业务使用量、ROI分析等数据)");
 });
 
-test("端到端 prepare：HRM 默认园区自动补全在确认卡标注「默认，不对请直接回复园区名」", async (t) => {
+test("端到端 prepare：HRM 默认园区自动补全在确认卡直接展示园区名，不附冗余提示", async (t) => {
   const stateDir = await mkdtemp(path.join(os.tmpdir(), "xa-oa-profile-card-"));
   t.after(() => rm(stateDir, { recursive: true, force: true }));
   await mkdir(path.join(stateDir, "media", "inbound"), { recursive: true });
@@ -318,7 +318,9 @@ test("端到端 prepare：HRM 默认园区自动补全在确认卡标注「默�
   assert.equal(prepared.summary.ticketType, "运维支持");
   assert.equal(prepared.summary.systemName, "电脑/打印机/网络问题（智园）");
   assert.equal(prepared.summary.location, "智园");
-  assert.match(prepared.replyZh, /📍 地点：智园（默认，不对请直接回复园区名）/);
+  assert.equal(prepared.summary.locationSource, "profile");
+  assert.match(prepared.replyZh, /📍 地点：智园\n/);
+  assert.doesNotMatch(prepared.replyZh, /默认，不对请/);
   assert.match(prepared.replyZh, /📂 类型：运维支持/);
   assert.match(prepared.replyZh, /🖥️ 系统：电脑\/打印机\/网络问题（智园）/);
   assert.match(prepared.replyZh, /👤 处理人：郑鹏程/);
@@ -619,7 +621,9 @@ test("地址默认来自人事防呆：模型偷猜带括号园区时自动剥�
   assert.equal(guarded.code, "AWAITING_CONFIRMATION");
   assert.equal(guarded.summary.systemName, "电脑/打印机/网络问题（智园）");
   assert.equal(guarded.summary.location, "智园");
-  assert.match(guarded.replyZh, /📍 地点：智园（默认，不对请直接回复园区名）/);
+  assert.equal(guarded.summary.locationSource, "profile");
+  assert.match(guarded.replyZh, /📍 地点：智园\n/);
+  assert.doesNotMatch(guarded.replyZh, /默认，不对请/);
 
   const explicitOverride = parse(await factory(ctx).execute("call-2", {
     action: "prepare",
@@ -743,7 +747,8 @@ test("现网回归：B栋误抽 location=B 不错译大磡，无 MES 特征的�
   assert.equal(first.summary.location, "智园");
   assert.equal(first.summary.locationSource, "profile");
   assert.equal(first.summary.handlerNames, "郑鹏程");
-  assert.match(first.replyZh, /📍 地点：智园（默认，不对请直接回复园区名）/);
+  assert.match(first.replyZh, /📍 地点：智园\n/);
+  assert.doesNotMatch(first.replyZh, /默认，不对请/);
 
   const changeCampus = parse(await factory(ctx).execute("call-2", {
     action: "prepare",
