@@ -1,5 +1,6 @@
 import { attach } from "./actions/attach.mjs";
 import { cancel } from "./actions/cancel.mjs";
+import { deleteTicket } from "./actions/delete.mjs";
 import { prepare } from "./actions/prepare.mjs";
 import { status } from "./actions/status.mjs";
 import { submitConfirmed } from "./actions/submit.mjs";
@@ -18,6 +19,7 @@ const ACTIONS = {
   cancel,
   submit_confirmed: submitConfirmed,
   withdraw,
+  delete: deleteTicket,
 };
 
 /** 需要 confirmationId 的动作。 */
@@ -56,8 +58,8 @@ const PARAMETERS = {
   properties: {
     action: {
       type: "string",
-      enum: ["prepare", "attach", "submit_confirmed", "status", "cancel", "withdraw"],
-      description: "prepare 建待确认（已有待确认单会被替换）；attach 只收图片/文件；submit_confirmed 确认后建 OA；status 按人查当前待确认和最近已提交；cancel 作废待确认；withdraw 撤回已提交到 OA 的单（流程退回申请人，不删除）。",
+      enum: ["prepare", "attach", "submit_confirmed", "status", "cancel", "withdraw", "delete"],
+      description: "prepare 建待确认（已有待确认单会被替换）；attach 只收图片/文件；submit_confirmed 确认后建 OA；status 按人查当前待确认和最近已提交；cancel 作废待确认；withdraw 撤回已提交到 OA 的单（流程退回申请人，不删除）；delete 删除已撤回的 OA 单（不可恢复；硬性要求必须先撤回才能删除）。",
     },
     confirmationId: {
       type: "string",
@@ -65,7 +67,7 @@ const PARAMETERS = {
     },
     requestId: {
       type: "string",
-      description: "仅 withdraw：员工自己报了要撤回的 OA 工单号才传，只抄数字；没报就不传（插件会找此人唯一一张已提交的单，或列出来让员工选）。其它 action 不要传。",
+      description: "仅 withdraw / delete：员工自己报了要撤回或删除的 OA 工单号才传，只抄数字；没报就不传（插件会找此人唯一一张可操作的单，或列出来让员工选）。其它 action 不要传。",
     },
     supplement: {
       type: "string",
@@ -120,7 +122,7 @@ const PARAMETERS = {
   required: ["action"],
 };
 
-const DESCRIPTION = "IT 工单：整理员工报的问题成待确认单，员工确认后提交到 OA 流程。图片 / 文件由插件自动收下，不必传路径。每个回执都有 replyZh：那就是要发给员工的整段回复，原样输出，不要改写、不要再加别的话（只有 BUFFERED 之后可以再追问一句缺的信息）。不要传 URL、凭据、流程 ID、OA 字段名或人员 id；工单号只在 withdraw 时按员工原话传 requestId。";
+const DESCRIPTION = "IT 工单：整理员工报的问题成待确认单，员工确认后提交到 OA 流程。图片 / 文件由插件自动收下，不必传路径。每个回执都有 replyZh：那就是要发给员工的整段回复，原样输出，不要改写、不要再加别的话（只有 BUFFERED 之后可以再追问一句缺的信息）。不要传 URL、凭据、流程 ID、OA 字段名或人员 id；工单号只在 withdraw / delete 时按员工原话传 requestId；删除工单必须先撤回，不要自动连调 withdraw 和 delete。";
 
 /**
  * dependencies（测试注入）：loadConfig、loadSystems、clientFactory、lookupRequesterProfile、

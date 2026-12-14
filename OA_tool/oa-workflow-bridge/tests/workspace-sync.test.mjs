@@ -101,3 +101,9 @@ test("openclaw.json 百炼 Qwen 配置齐全：reasoning=true + compat.thinkingF
   assert.equal(config.agents.defaults.thinkingDefault, "off");
   assert.equal(config.agents.entries.itservicedeskagent.thinkingDefault, "off");
 });
+
+test("AGENTS.md 写明删除工单硬边界：必须先撤回才能删除，禁止同轮连调", async () => {
+  const markdown = await readFile(AGENTS_URL, "utf8");
+  assert.match(markdown, /必须先撤回才能删除/);
+  assert.match(markdown, /禁止在同一轮自动连调 `withdraw` \+ `delete`/);
+});

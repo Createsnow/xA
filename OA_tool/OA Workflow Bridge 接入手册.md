@@ -20,13 +20,13 @@ OA 桥接插件 `oa-workflow-bridge`（工具 `oa_workflow`）的唯一正文：
 员工企微 ──► wecom 通道（加密 userid，附件落盘 media/inbound）
                ▼
          xA Agent（只调 oa_workflow）
-               │ prepare / attach / submit_confirmed / status / cancel / withdraw
+               │ prepare / attach / submit_confirmed / status / cancel / withdraw / delete
                ▼
          oa-workflow-bridge
            ├── src/identity/   企微 user/get → 工号 → getHrmUserInfoWithPage → OA 人员 id
            ├── MySQL           oa_ticket / oa_inbox / oa_identity
            ├── 本机 staging     {OPENCLAW_STATE_DIR}/oa-workflow-bridge/staging/
-           └── Ecology         applytoken → getHrmSimpleInfo → doCreateRequest（流程 602）；撤回走 doForceDrawBack
+           └── Ecology         applytoken → getHrmSimpleInfo → doCreateRequest（流程 602）；撤回走 doForceDrawBack；删单走 deleteRequest（仅限已撤回）
 ```
 
 模型只整理文字（类型、系统、描述）；身份、确认态、幂等、附件、处理人、建单都由插件做。员工可见「已建单」只认 `SUBMITTED` + 数字 `requestId`。
@@ -79,11 +79,11 @@ prepare ──► awaiting_confirmation ──submit──► submitting ──O
                  ├── cancel ──► cancelled
                  └── 满 24 小时 ──► expired
 
-submitted ──withdraw（OA 流程撤回成功）──► withdrawn
+submitted ──withdraw（OA 强制收回成功）──► withdrawn ──delete（OA 删除成功）──► deleted
 ```
 
 - 占「同一人全局一张待确认」名额的状态：`awaiting_confirmation`、`submitting`、`unknown`。此时 `active_sender = sender_code`，唯一索引在库层面保证一人一张；其余状态 `active_sender = NULL`。
-- 进入 `submitted` / `cancelled` / `expired` / `failed` / `withdrawn` 时清空描述与附件清单（员工资料随之删除），保留单号、类型、系统、地点、状态、建单 / 提交时间供对账与统计。
+- 进入 `submitted` / `cancelled` / `expired` / `failed` / `withdrawn` / `deleted` 时清空描述与附件清单（员工资料随之删除），保留单号、类型、系统、地点、状态、建单 / 提交时间供对账与统计。
 - 同一内部幂等号（`external_ticket_id`）可能有多行：取消 / 过期后同一条消息可再 prepare。幂等判断看最新一行：`submitted` → `ALREADY_SUBMITTED`；`submitting` / `unknown` → `RECONCILIATION_REQUIRED`；仍有效的待确认 → 由新单替换。
 
 ### 2.3 到期回收
@@ -216,6 +216,7 @@ Schema `additionalProperties: false`。可信上下文必须是：`messageChanne
 | `status` | 只在发现到期单时记 `expired` | 否 |
 | `cancel` | 记 `cancelled`，删附件 | 否 |
 | `withdraw` | OA 撤回成功才记 `withdrawn`；失败不改 | `doForceDrawBack` |
+| `delete` | 仅限 `withdrawn` 单；OA 删除成功才记 `deleted`；失败不改 | `deleteRequest` |
 
 ### 6.1 `prepare`
 
@@ -258,7 +259,7 @@ Schema `additionalProperties: false`。可信上下文必须是：`messageChanne
 
 `cancel`：原发送人、跨对话也可。已到期 → `CONFIRMATION_EXPIRED`（记 `expired`）；提交中 / 待对账 → `RECONCILIATION_REQUIRED`。成功 `CANCELLED`。
 
-`status` 带 `confirmationId` 查到已撤回的单 → `WITHDRAWN`。
+`status` 带 `confirmationId` 查到已撤回的单 → `WITHDRAWN`；已删除的单 → `DELETED`。
 
 ### 6.4.1 `withdraw`（撤回已提交的工单）
 
@@ -285,6 +286,32 @@ Schema `additionalProperties: false`。可信上下文必须是：`messageChanne
 
 请求：Header `userid` = RSA(申请人人员 id，取 `oa_ticket.oa_requester_id`)，Body `{"requestId":"1504371"}`（不传 `otherParams.ismonitor`，默认按申请人自己的流程权限收回）。OA 非 `SUCCESS` 时打 `[OA_WITHDRAW_REJECTED]`（脱敏后的 `code` / `errMsg`）。撤回后 OA 里仍有这张单：`scripts/reconcile.mjs` 把 `withdrawn` 单单列为 `withdrawnByEmployee`，不算异常；`scripts/stats.mjs` 的提交数仍计入。
 
+### 6.4.2 `delete`（删除已撤回的工单）
+
+员工要彻底删除工单时调用，走 Ecology「删除流程」`POST /api/workflow/paService/deleteRequest`（见《Ecology 流程创建 API 说明》第 6 节）：删除后 OA 中不再保留该单，**不可恢复**。
+
+> **不可逾越的边界**：**必须先撤回才能够删除**。只在 `oa_ticket` 里认本人 `status=withdrawn` 的单；若工单仍是 `submitted`（尚未撤回），直接返回 `DELETE_REQUIRES_WITHDRAW` 提示先撤回，绝不调 OA。仅使用申请人自身身份（不传 `otherParams.ismonitor`），与 OA 网页端权限一致。
+
+| 情况 | 回执 | 写库 / 调 OA |
+| --- | --- | --- |
+| `OA_WITHDRAW_ENABLED=false`（关闭开关） | `OA_DELETE_DISABLED` | 否 |
+| 单号对应工单仍为 `submitted`（未撤回），或不带单号时无 `withdrawn` 单但有 `submitted` 单 | `DELETE_REQUIRES_WITHDRAW`，提示必须先撤回 | 否 |
+| 带 `requestId` 且是本人 `withdrawn` 单 | 走 OA `deleteRequest` | |
+| 不带 `requestId`，本人只有一张 `withdrawn` 单 | 走 OA 删那张 | |
+| 不带 `requestId`，有多张 `withdrawn` 单 | `DELETE_CHOOSE`，列最近 5 张已撤回单号请员工选 | 否 |
+| 既无 `withdrawn` 也无 `submitted` 单 | `NOTHING_TO_DELETE` | 否 |
+| 单号不是本人经小A提交的 / 其它终态 | `DELETE_NOT_FOUND` | 否 |
+| 已删除过 | `ALREADY_DELETED` | 否 |
+| 单号不是数字 | `INVALID_REQUEST_ID` | 否 |
+| `OA_ACTIVE=false` | `OA_BRIDGE_INACTIVE` | 否 |
+| 同一张正在删除 | `DELETING` | 否 |
+| OA `SUCCESS` | `DELETED`，`replyZh`「已删除」卡 | 记 `deleted` |
+| OA `NO_PERMISSION`（或 `SYSTEM_INNER_ERROR` + `errMsg.result=noright`） | `DELETE_DENIED`，提示到 OA 确认 | 不改 |
+| 结果不明（网络中断、`HTTP_5xx`、其它 `SYSTEM_INNER_ERROR`、非 JSON） | `DELETE_OUTCOME_UNKNOWN`，请员工到 OA 确认 | 不改 |
+| 其它拒绝（`PARAM_ERROR`、`USER_EXCEPTION`、`HTTP_4xx` 等） | `DELETE_REJECTED`，联系管理员 | 不改 |
+
+对账与统计：`scripts/reconcile.mjs` 把 `deleted` 单单列为 `deletedByEmployee`（OA 里不再存在属正常）；`scripts/stats.mjs` 的提交总数仍计入（历史确实提交过），按状态分布单独列 `deleted`。
+
 ### 6.5 错误码与 `hintZh`
 
 没有专门卡片时 `replyZh` = `hintZh`（`src/hints.mjs`）。`HTTP_5xx` 归人工核对，其它 `HTTP_*` 归 OA 拒绝。
@@ -300,6 +327,7 @@ Schema `additionalProperties: false`。可信上下文必须是：`messageChanne
 | 底稿问题，让模型改了再试 | `DRAFT_INVALID` / `INVALID_TICKET_TYPE` / `SYSTEM_NOT_ALLOWED` / `SYSTEM_UNMAPPED` / `INVALID_LOCATION` / `LOCATION_MISMATCH` / `INVALID_DEMAND_TYPE` / `INVALID_MONTHLY_HOURS` / `SUPPLEMENT_TOO_LONG` |
 | 配置缺失，联系管理员 | `HANDLER_NOT_CONFIGURED` / `ATTACHMENT_FIELD_NOT_CONFIGURED` |
 | 撤回（`withdraw` 自带卡片） | `OA_WITHDRAW_DISABLED` / `WITHDRAWN` / `ALREADY_WITHDRAWN` / `WITHDRAW_CHOOSE` / `NOTHING_TO_WITHDRAW` / `WITHDRAW_NOT_FOUND` / `WITHDRAW_DENIED` / `WITHDRAW_REJECTED` / `WITHDRAW_OUTCOME_UNKNOWN` / `WITHDRAWING` / `INVALID_REQUEST_ID` |
+| 删除（`delete` 自带卡片） | `OA_DELETE_DISABLED` / `DELETED` / `ALREADY_DELETED` / `DELETE_REQUIRES_WITHDRAW` / `DELETE_CHOOSE` / `NOTHING_TO_DELETE` / `DELETE_NOT_FOUND` / `DELETE_DENIED` / `DELETE_REJECTED` / `DELETE_OUTCOME_UNKNOWN` / `DELETING` / `INVALID_REQUEST_ID` |
 | 其它 | `MISSING_CONFIRMATION_ID`、`STAGING_MISSING`、`SENDER_MISMATCH`、`NOT_FOUND`、`NO_NEW_ATTACHMENT`、`ATTACHMENT_LIMIT_EXCEEDED` |
 
 `DB_UNAVAILABLE`：运行时连不上库或库报错；`DB_SCHEMA_MISSING`：预检发现表不在。

@@ -125,6 +125,16 @@ function logTokenTiming({ cached, elapsedMs }) {
   console.log(`[oa-workflow-bridge] applytoken cached=${cached} elapsedMs=${elapsedMs}`);
 }
 
+function parseOaActionError(result, fallbackCode) {
+  const rawCode = typeof result?.code === "string" && result.code ? result.code : fallbackCode;
+  const errMsg = result?.errMsg ?? result?.msg ?? result?.message ?? null;
+  const errResult = typeof errMsg === "object" && errMsg !== null
+    ? String(errMsg.result ?? "").trim().toLowerCase()
+    : "";
+  const code = rawCode === "SYSTEM_INNER_ERROR" && errResult === "noright" ? "NO_PERMISSION" : rawCode;
+  return { code, rawCode, errMsg };
+}
+
 export class OAClient {
   constructor({ config, credentials = readOaCredentials, fetchImpl = globalThis.fetch, now = () => Date.now() }) {
     this.config = config;
@@ -293,12 +303,7 @@ export class OAClient {
       headerUserId,
     });
     if (result?.code !== "SUCCESS") {
-      const rawCode = typeof result?.code === "string" && result.code ? result.code : "OA_WITHDRAW_REJECTED";
-      const errMsg = result?.errMsg ?? result?.msg ?? result?.message ?? null;
-      const errResult = typeof errMsg === "object" && errMsg !== null
-        ? String(errMsg.result ?? "").trim().toLowerCase()
-        : "";
-      const code = rawCode === "SYSTEM_INNER_ERROR" && errResult === "noright" ? "NO_PERMISSION" : rawCode;
+      const { code, rawCode, errMsg } = parseOaActionError(result, "OA_WITHDRAW_REJECTED");
       console.log(`[OA_WITHDRAW_REJECTED] ${JSON.stringify(redactPayload({
         code,
         ...(code !== rawCode ? { rawCode } : {}),
@@ -306,6 +311,43 @@ export class OAClient {
         errMsg,
       }))}`);
       throw new OAClientError("OA rejected the request withdrawal", {
+        code,
+        ambiguous: code === "SYSTEM_INNER_ERROR",
+      });
+    }
+    return { requestId: id };
+  }
+
+  /**
+   * 删除已撤回的流程（deleteRequest），员工「删除工单」用。删除后 OA 里不再有这张单，不可恢复。
+   * 仅以申请人自身权限删除（Header userid = 申请人，不传 otherParams.ismonitor）；
+   * 调用方必须先硬性校验该单已撤回（status=withdrawn），严禁对未撤回工单直接调本接口。
+   * 若 OA 在 SYSTEM_INNER_ERROR 的 errMsg 中返回 result=noright，归类为 NO_PERMISSION（明确拒绝）；
+   * 只有网络中断 / 5xx / 其它 SYSTEM_INNER_ERROR 标 ambiguous，调用方据此提示「结果不确定」。
+   */
+  async deleteRequest(requestId, { operatorUserId } = {}) {
+    const id = String(requestId ?? "").trim();
+    if (!/^\d{1,18}$/.test(id)) {
+      throw new OAClientError("OA request ID is invalid", { code: "INVALID_REQUEST_ID" });
+    }
+    const headerUserId = String(operatorUserId || "").trim();
+    if (!/^\d{1,18}$/.test(headerUserId)) {
+      throw new OAClientError("OA operator user ID is invalid", { code: "INVALID_CONFIGURATION" });
+    }
+    const result = await this.authenticatedRequest("/api/workflow/paService/deleteRequest", {
+      body: { requestId: id },
+      ambiguousOnServerError: true,
+      headerUserId,
+    });
+    if (result?.code !== "SUCCESS") {
+      const { code, rawCode, errMsg } = parseOaActionError(result, "OA_DELETE_REJECTED");
+      console.log(`[OA_DELETE_REJECTED] ${JSON.stringify(redactPayload({
+        code,
+        ...(code !== rawCode ? { rawCode } : {}),
+        requestId: id,
+        errMsg,
+      }))}`);
+      throw new OAClientError("OA rejected the request deletion", {
         code,
         ambiguous: code === "SYSTEM_INNER_ERROR",
       });

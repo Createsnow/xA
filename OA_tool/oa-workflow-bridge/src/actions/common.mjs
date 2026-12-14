@@ -67,6 +67,7 @@ export function closedTicketCode(ticket) {
     case "cancelled": return "CANCELLED";
     case "submitted": return "ALREADY_SUBMITTED";
     case "withdrawn": return "WITHDRAWN";
+    case "deleted": return "DELETED";
     default: return "NOT_FOUND";
   }
 }

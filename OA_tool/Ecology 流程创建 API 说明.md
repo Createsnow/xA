@@ -7,6 +7,7 @@
 | `POST /api/ec/dev/auth/applytoken` | 换 token | `appid` + RSA(secret) |
 | `POST /api/workflow/paService/doCreateRequest` | 建单 | token + `appid` + RSA(**申请人**人员 id) |
 | `POST /api/workflow/paService/doForceDrawBack` | 强制收回（退回申请人待办） | token + `appid` + RSA(**申请人**人员 id) |
+| `POST /api/workflow/paService/deleteRequest` | 流程删除（仅限已撤回工单，不可恢复） | token + `appid` + RSA(**申请人**人员 id) |
 | `POST /api/workflow/paService/getCreateWorkflowList` | 只读预检：602 是否可建 | token + `appid` + RSA(接口账号人员 id) |
 | `GET /api/hrm/simpleinfo/getHrmSimpleInfo?userid=` | 提交前取部门 / 岗位 / 地点 | 同建单 |
 | `POST /api/hrm/resful/getHrmUserInfoWithPage` | 按工号查人员 id（身份转换） | 现网只带 `Content-Type`，需 IP 白名单 |
@@ -131,5 +132,29 @@ xA 用法：
 - Header `userid` = RSA(**申请人**人员 id，即建单时的 `oa_requester_id`)，不传 `otherParams`：按申请人的流程权限收回。
 - 桥接只允许员工撤回 `oa_ticket` 里本人 `status=submitted` 的单，不会按模型或员工报的任意单号收回别人的流程。
 - 只认 `code=SUCCESS`；若 `SYSTEM_INNER_ERROR` 的 `errMsg.result` 为 `noright`，归类为 `NO_PERMISSION`（明确拒绝）；其余 `SYSTEM_INNER_ERROR`、网络中断、`HTTP_5xx` 视为结果不明（请员工先到 OA 看单子是否已回到待办），其余视为拒绝。
+
+## 6. 流程删除（仅限已撤回的工单）
+
+员工对小A说「删除工单 / 删除 `<工单号>`」时，桥接 `delete` 调本接口，将流程从 OA 中彻底删除（不可恢复）。Ecology 9.00 起支持。
+
+> **不可逾越的边界**：**必须先撤回才能够删除**。桥接层硬性校验本地 `oa_ticket.status === 'withdrawn'`，对仍为 `submitted`（尚未撤回）的工单直接拒绝（`DELETE_REQUIRES_WITHDRAW`），绝不直接调用 `deleteRequest`。
+
+| 项目 | 内容 |
+| --- | --- |
+| 接口 | `POST /api/workflow/paService/deleteRequest` |
+| 认证 | 与建单相同：`token` + `appid` + `userid`（RSA 人员 id）+ `Content-Type: application/json` |
+| `requestId` | String，必填。要删除的流程请求 id |
+| `otherParams` | String，选填。传 `{"ismonitor":"1"}` 时以监控权限删除；**xA 不传此参数**，严格按申请人自身流程权限判断 |
+| 返回 | `{"code":"SUCCESS","errMsg":{}}`。返回码：`SUCCESS` / `PARAM_ERROR` / `NO_PERMISSION` / `SYSTEM_INNER_ERROR` / `USER_EXCEPTION`，`errMsg` 为异常信息 |
+
+```json
+{ "requestId": "1504371" }
+```
+
+xA 用法：
+
+- Header `userid` = RSA(**申请人**人员 id，即建单时的 `oa_requester_id`)，**不传 `otherParams.ismonitor`**，与 OA 网页端权限保持一致。
+- 只允许删除 `oa_ticket` 里本人 `status=withdrawn` 的单；未撤回（`submitted`）直接拒删并提示先撤回。
+- 只认 `code=SUCCESS`；若 `SYSTEM_INNER_ERROR` 的 `errMsg.result` 为 `noright`，归类为 `NO_PERMISSION`（明确拒绝）；其余 `SYSTEM_INNER_ERROR`、网络中断、`HTTP_5xx` 视为结果不明，其余视为拒绝。
 
 参考：[Ecology API 文档](https://e-cloudstore.com/ec/api/applist/index.html#/)。

@@ -21,12 +21,12 @@ try {
   );
   const people = await db.query(
     `SELECT COUNT(DISTINCT sender_code) AS users,
-            COUNT(DISTINCT CASE WHEN status IN ('submitted', 'withdrawn') THEN sender_code END) AS submitters
+            COUNT(DISTINCT CASE WHEN status IN ('submitted', 'withdrawn', 'deleted') THEN sender_code END) AS submitters
        FROM oa_ticket WHERE created_at >= ?`,
     [since],
   );
   // 建单按 created_at 落日，提交按 submitted_at（OA 返回单号的时刻）落日。
-  // 「提交」含之后被员工撤回（withdrawn）的单：它们确实进过 OA；按状态的分布里 withdrawn 单独列出。
+  // 「提交」含之后被员工撤回（withdrawn）或先撤回再删除（deleted）的单：它们确实进过 OA；按状态的分布里各自单独列出。
   const dayOf = (column) => `DATE_FORMAT(FROM_UNIXTIME(${column} / 1000), '%Y-%m-%d')`;
   const preparedPerDay = await db.query(
     `SELECT ${dayOf("created_at")} AS day, COUNT(*) AS n FROM oa_ticket WHERE created_at >= ? GROUP BY day`,
@@ -34,7 +34,7 @@ try {
   );
   const submittedPerDay = await db.query(
     `SELECT ${dayOf("submitted_at")} AS day, COUNT(*) AS n FROM oa_ticket
-      WHERE status IN ('submitted', 'withdrawn') AND submitted_at >= ? GROUP BY day`,
+      WHERE status IN ('submitted', 'withdrawn', 'deleted') AND submitted_at >= ? GROUP BY day`,
     [since],
   );
   const perDay = new Map();
@@ -44,7 +44,7 @@ try {
   }
   // 类型 / 系统 / 地点是 prepare 时写入的列，终态后保留。地点得不出时为 NULL，显示为「未填」。
   const breakdown = (column) => db.query(
-    `SELECT COALESCE(${column}, '未填') AS name, COUNT(*) AS prepared, SUM(status IN ('submitted', 'withdrawn')) AS submitted
+    `SELECT COALESCE(${column}, '未填') AS name, COUNT(*) AS prepared, SUM(status IN ('submitted', 'withdrawn', 'deleted')) AS submitted
        FROM oa_ticket WHERE created_at >= ? GROUP BY name ORDER BY prepared DESC`,
     [since],
   );

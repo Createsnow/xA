@@ -1,5 +1,6 @@
 import { OAClientError } from "../oa-client.mjs";
 import {
+  alreadyDeletedCard,
   alreadyWithdrawnCard,
   WITHDRAW_DISABLED,
   WITHDRAW_INACTIVE,
@@ -38,6 +39,9 @@ async function pickTicket(store, identity, requestId) {
     if (!ticket) return { reply: { ok: false, code: "WITHDRAW_NOT_FOUND", requestId, replyZh: WITHDRAW_NOT_FOUND } };
     if (ticket.status === "withdrawn") {
       return { reply: { ok: true, code: "ALREADY_WITHDRAWN", requestId, replyZh: alreadyWithdrawnCard({ requestId }) } };
+    }
+    if (ticket.status === "deleted") {
+      return { reply: { ok: true, code: "ALREADY_DELETED", requestId, replyZh: alreadyDeletedCard({ requestId }) } };
     }
     if (ticket.status !== "submitted") {
       return { reply: { ok: false, code: "WITHDRAW_NOT_FOUND", requestId, replyZh: WITHDRAW_NOT_FOUND } };

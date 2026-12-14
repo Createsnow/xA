@@ -102,12 +102,16 @@ function requestLine(requestId) {
 }
 
 export function withdrawnCard({ requestId } = {}) {
+  const id = /^\d+$/.test(String(requestId || "")) ? String(requestId) : "";
+  const nextStep = id
+    ? `要修改后重新提交请到 OA 里操作；如需彻底删除，可回复「删除 ${id}」。`
+    : "要修改后重新提交请到 OA 里操作；如需彻底删除，可回复「删除」。";
   return [
     "↩️ **已撤回**",
     requestLine(requestId),
     "",
     "这张单已从处理人那里撤回，退回到你的 OA 待办。",
-    "要修改后重新提交或删除，请到 OA 里操作。",
+    nextStep,
   ].filter((line, index) => line || index === 2).join("\n");
 }
 
@@ -161,6 +165,95 @@ export const WITHDRAW_DISABLED = "ℹ️ 暂不支持通过小A撤回已提交�
 export const WITHDRAW_INACTIVE = "ℹ️ 暂时不能撤回 OA 工单，请联系管理员。";
 
 export const WITHDRAWING = "⏳ 这张单正在撤回，请稍候再查看。";
+
+// ---------- 删除已撤回的 OA 工单（delete → OA deleteRequest，必须先撤回才能删除） ----------
+
+export function deletedCard({ requestId } = {}) {
+  return [
+    "🗑️ **已删除**",
+    requestLine(requestId),
+    "",
+    "这张单已从 OA 中删除，不可恢复。",
+  ].filter((line, index) => line || index === 2).join("\n");
+}
+
+export function alreadyDeletedCard({ requestId } = {}) {
+  return ["🗑️ **这张单之前已经删除过**", requestLine(requestId)].filter(Boolean).join("\n");
+}
+
+export function deleteRequiresWithdrawCard({ requestId } = {}) {
+  const id = /^\d+$/.test(String(requestId || "")) ? String(requestId) : "";
+  const guide = id
+    ? `> 原因：必须先撤回工单，退回 OA 待办后才能删除。请先回复「撤回 ${id}」，撤回成功后再删除。`
+    : "> 原因：必须先撤回工单，退回 OA 待办后才能删除。请先回复「撤回」，撤回成功后再删除。";
+  return [
+    "❌ **这张单还不能直接删除**",
+    requestLine(requestId),
+    guide,
+  ].filter(Boolean).join("\n");
+}
+
+export function deleteRequiresWithdrawListCard({ total = 0, requestIds = [] } = {}) {
+  const heading = total > requestIds.length
+    ? `你当前有 ${total} 张已提交的工单，最近 ${requestIds.length} 张：`
+    : `你当前有 ${total} 张已提交的工单：`;
+  return [
+    "❌ **还没有已撤回可删除的工单**",
+    "> 必须先撤回工单，退回 OA 待办后才能删除（仅在工单未被第一个节点处理时可撤回）。",
+    "",
+    heading,
+    ...requestIds.map((id) => `🎫 工单号：${id}`),
+    "",
+    "请先回复「撤回」或「撤回 工单号」，撤回成功后再删除。",
+  ].join("\n");
+}
+
+export function deleteDeniedCard({ requestId } = {}) {
+  return [
+    "❌ **这张单删除不了**",
+    requestLine(requestId),
+    "> 原因：OA 提示无删除权限，或工单已在 OA 里被重新提交/删除。请到 OA 里确认。",
+  ].filter(Boolean).join("\n");
+}
+
+export function deleteFailedCard({ requestId } = {}) {
+  return [
+    "❌ **删除失败**",
+    requestLine(requestId),
+    "> 原因：OA 拒绝了删除，请联系管理员。",
+  ].filter(Boolean).join("\n");
+}
+
+export function deleteUnknownCard({ requestId } = {}) {
+  return [
+    "⚠️ **删除结果不确定**",
+    requestLine(requestId),
+    "> 请先到 OA 里看这张单是否已被删除；还在的话再说一次「删除」。",
+  ].filter(Boolean).join("\n");
+}
+
+export function deleteChooseCard({ total = 0, requestIds = [] } = {}) {
+  const heading = total > requestIds.length
+    ? `你已撤回 ${total} 张工单，最近 ${requestIds.length} 张：`
+    : `你已撤回 ${total} 张工单：`;
+  return [
+    "🗑️ 要删除哪一张已撤回的工单？",
+    heading,
+    ...requestIds.map((id) => `🎫 工单号：${id}`),
+    "",
+    "请回复要删除的工单号（删除后不可恢复）。",
+  ].join("\n");
+}
+
+export const DELETE_NOTHING = "🔍 没有找到已撤回可删除的工单。\n还没提交的确认单请回「取消」；已提交的工单必须先撤回才能删除。";
+
+export const DELETE_NOT_FOUND = "🔍 没有找到这张已撤回的工单。\n只能删除你自己通过我提交并已撤回的工单，请核对工单号。";
+
+export const DELETE_DISABLED = "ℹ️ 暂不支持通过小A删除 OA 工单，请直接在 OA 里操作。";
+
+export const DELETE_INACTIVE = "ℹ️ 暂时不能删除 OA 工单，请联系管理员。";
+
+export const DELETING = "⏳ 这张单正在删除，请稍候再查看。";
 
 export const CANCELLED = "🗑️ 好的，这张单已取消。\n有新问题直接发给我。";
 

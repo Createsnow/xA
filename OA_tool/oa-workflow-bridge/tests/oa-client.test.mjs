@@ -359,6 +359,46 @@ test("撤回：NO_PERMISSION 与 errMsg.result=noright 是明确拒绝，其它 
   }
 });
 
+test("删除以申请人身份调 deleteRequest：只传 requestId，不传 ismonitor", async () => {
+  const { privateKey, spki } = keys();
+  const calls = [];
+  const client = new OAClient({ config: config(spki), credentials: resolver, fetchImpl: drawBackFetch(calls) });
+  const result = await client.deleteRequest("778899", { operatorUserId: "13437" });
+  assert.equal(result.requestId, "778899");
+  assert.equal(calls[1].url, "https://adtekoa.com/api/workflow/paService/deleteRequest");
+  assert.equal(calls[1].options.method, "POST");
+  assert.deepEqual(JSON.parse(calls[1].options.body), { requestId: "778899" });
+  assert.equal(decryptHeader(calls[1].options.headers.userid, privateKey), "13437");
+});
+
+test("删除：非数字单号或缺申请人时不调 OA，noright 归类 NO_PERMISSION，其它 SYSTEM_INNER_ERROR 记结果不确定", async () => {
+  const { spki } = keys();
+  const guardClient = new OAClient({
+    config: config(spki),
+    credentials: resolver,
+    fetchImpl: async () => { throw new Error("must not call OA"); },
+  });
+  await assert.rejects(guardClient.deleteRequest("12a", { operatorUserId: "13437" }), (error) => error.code === "INVALID_REQUEST_ID");
+  await assert.rejects(guardClient.deleteRequest("778899", {}), (error) => error.code === "INVALID_CONFIGURATION");
+
+  const originalLog = console.log;
+  console.log = () => {};
+  try {
+    const denied = new OAClient({ config: config(spki), credentials: resolver, fetchImpl: drawBackFetch([], { code: "NO_PERMISSION", errMsg: {} }) });
+    await assert.rejects(denied.deleteRequest("778899", { operatorUserId: "13437" }), (error) => error.code === "NO_PERMISSION" && !error.ambiguous);
+    const noright = new OAClient({
+      config: config(spki),
+      credentials: resolver,
+      fetchImpl: drawBackFetch([], { code: "SYSTEM_INNER_ERROR", errMsg: { result: "noright", msg: "暂无权限" } }),
+    });
+    await assert.rejects(noright.deleteRequest("778899", { operatorUserId: "13437" }), (error) => error.code === "NO_PERMISSION" && !error.ambiguous);
+    const inner = new OAClient({ config: config(spki), credentials: resolver, fetchImpl: drawBackFetch([], { code: "SYSTEM_INNER_ERROR", errMsg: {} }) });
+    await assert.rejects(inner.deleteRequest("778899", { operatorUserId: "13437" }), (error) => error.code === "SYSTEM_INNER_ERROR" && error.ambiguous);
+  } finally {
+    console.log = originalLog;
+  }
+});
+
 test("OA 返回 401/403、002 或 TOKEN_EXPIRED 时清空 token 缓存，下次调用重新 applytoken", async () => {
   const { spki } = keys();
   let tokenCalls = 0;

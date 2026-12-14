@@ -20,9 +20,9 @@ export function storeNow(store) {
 export { ACTIVE_TICKET_STATUSES };
 const ACTIVE = new Set(ACTIVE_TICKET_STATUSES);
 /** 进入这些状态后清掉描述与附件清单，只留台账（单号、类型、系统、地点、状态、时间）。 */
-const TERMINAL = new Set(["submitted", "cancelled", "expired", "failed", "withdrawn"]);
+const TERMINAL = new Set(["submitted", "cancelled", "expired", "failed", "withdrawn", "deleted"]);
 /** 查进度「最近记录」列出的状态与条数。 */
-const RECENT_STATUSES = ["submitted", "cancelled", "expired", "failed", "unknown", "withdrawn"];
+const RECENT_STATUSES = ["submitted", "cancelled", "expired", "failed", "unknown", "withdrawn", "deleted"];
 /** withdraw 不指定单号时最多列出几张可撤回的单。 */
 const WITHDRAWABLE_LIMIT = 5;
 const RECENT_LIMIT = 20;
@@ -128,6 +128,18 @@ export async function getTicketByRequestId(store, identity, requestId) {
 export async function listWithdrawableTickets(store, identity) {
   if (!identity) return { total: 0, tickets: [] };
   const where = "WHERE sender_code = ? AND status = 'submitted' AND request_id IS NOT NULL AND request_id <> ''";
+  const [countRow] = await store.db.query(`SELECT COUNT(*) AS n FROM oa_ticket ${where}`, [identity]);
+  const rows = await store.db.query(
+    `SELECT * FROM oa_ticket ${where} ORDER BY updated_at DESC LIMIT ${WITHDRAWABLE_LIMIT}`,
+    [identity],
+  );
+  return { total: Number(countRow?.n || 0), tickets: rows.map(rowToTicket) };
+}
+
+/** 此人已撤回、允许彻底删除的单（最近的在前，最多 WITHDRAWABLE_LIMIT 张）与总数。只认 status=withdrawn。 */
+export async function listDeletableTickets(store, identity) {
+  if (!identity) return { total: 0, tickets: [] };
+  const where = "WHERE sender_code = ? AND status = 'withdrawn' AND request_id IS NOT NULL AND request_id <> ''";
   const [countRow] = await store.db.query(`SELECT COUNT(*) AS n FROM oa_ticket ${where}`, [identity]);
   const rows = await store.db.query(
     `SELECT * FROM oa_ticket ${where} ORDER BY updated_at DESC LIMIT ${WITHDRAWABLE_LIMIT}`,

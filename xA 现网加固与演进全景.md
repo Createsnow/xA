@@ -11,7 +11,7 @@ wecom 通道插件              加密 userid，无姓名 / 工号；附件落�
     ▼
 OpenClaw Gateway（单容器、单进程）
     ├── xA Agent            注入 AGENTS.md；只调 oa_workflow
-    └── OA 桥接插件          6 个 action、附件暂存、身份转换（src/identity/，不是工具）
+    └── OA 桥接插件          7 个 action、附件暂存、身份转换（src/identity/，不是工具）
             ├─► 独立 MySQL   oa_ticket / oa_inbox / oa_identity
             ├─► 本机 staging 图片、文档字节；不进库、不进 prompt
             └─► Ecology 602  员工确认后才 doCreateRequest
@@ -105,7 +105,7 @@ sequenceDiagram
   end
 ```
 
-`oa_workflow` 六个 action：
+`oa_workflow` 七个 action：
 
 | action | 做什么 | 调 OA |
 | --- | --- | --- |
@@ -115,6 +115,7 @@ sequenceDiagram
 | `status` | 查此人当前待确认与最近记录 | 否 |
 | `cancel` | 取消待确认单，删附件 | 否 |
 | `withdraw` | 撤回本人已提交到 OA 的单（退回申请人待办，不删除；仅在工单未被第一个节点处理时生效；受 `OA_WITHDRAW_ENABLED` 控制，默认开启） | 是（开启时） |
+| `delete` | 删除本人**已撤回**的 OA 单（不可恢复；硬边界：必须先撤回才能删除；仅用申请人权限；受 `OA_WITHDRAW_ENABLED` 控制） | 是（开启时） |
 
 业务规则要点（完整见 `openclaw/workspace/AGENTS.md` 与 [OA 接入手册](OA_tool/OA%20Workflow%20Bridge%20接入手册.md)）：
 

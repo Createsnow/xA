@@ -60,18 +60,23 @@ const missingInOa = submitted.filter((id) => !oaIds.has(id)).map((id) => {
 });
 // withdrawn：员工经小A撤回，OA 里仍有这张单（退回申请人待办），不算异常。
 const withdrawn = [...ours.values()].filter((row) => row.status === "withdrawn").map((row) => String(row.request_id));
-const unknownWithId = [...ours.values()].filter((row) => row.status !== "submitted" && row.status !== "withdrawn").map((row) => ({
-  requestId: String(row.request_id),
-  status: row.status,
-  ticketType: row.ticket_type || null,
-  systemName: row.system_name || null,
-  inOa: oaIds.has(String(row.request_id)),
-}));
+// deleted：员工先撤回后经小A彻底删除，OA 里不再有这张单，不算异常。
+const deleted = [...ours.values()].filter((row) => row.status === "deleted").map((row) => String(row.request_id));
+const unknownWithId = [...ours.values()]
+  .filter((row) => row.status !== "submitted" && row.status !== "withdrawn" && row.status !== "deleted")
+  .map((row) => ({
+    requestId: String(row.request_id),
+    status: row.status,
+    ticketType: row.ticket_type || null,
+    systemName: row.system_name || null,
+    inOa: oaIds.has(String(row.request_id)),
+  }));
 console.log(JSON.stringify({
   submittedByXa: submitted.length,
   foundInOa: submitted.length - missingInOa.length,
   missingInOa,
   withdrawnByEmployee: withdrawn,
+  deletedByEmployee: deleted,
   notMarkedSubmitted: unknownWithId,
 }, null, 2));
 process.exitCode = missingInOa.length ? 1 : 0;
